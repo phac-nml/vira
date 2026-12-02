@@ -9,6 +9,9 @@ from pathlib import Path
 
 from collections import Counter
 
+# Global REGEXES
+INSERTION_PATTERN = re.compile(r"\d+")
+
 def init_parser() -> argparse.ArgumentParser:
     '''
     Purpose
@@ -269,7 +272,7 @@ def parse_variation_from_bam(bamfile: str, ref_dict: dict, base_q: int,
             data_list = [
                 base
                 for base in pileupcolumn.get_query_sequences(add_indels=True)
-                if base.upper() in {'A', 'T', 'C', 'G', '*'} or '+' in base or '-' in base
+                if base.upper() != 'N'
             ]
             case_insensitive_pos_counter = Counter(map(str.upper, data_list))
 
@@ -304,8 +307,7 @@ def parse_variation_from_bam(bamfile: str, ref_dict: dict, base_q: int,
                 case_insensitive_pos_counter['ins'] = len(ins_list)
 
                 # Do something with it to summarize and adjust this later
-                ins_pattern = re.compile(r"\d+")
-                ins_len_counts = Counter((f"{ins_pattern.findall(x)[0]}bp" for x in ins_list))
+                ins_len_counts = Counter((f"{INSERTION_PATTERN.findall(x)[0]}bp" for x in ins_list))
                 ins_summary_str = ", ".join(f"{length}: {count}" for length, count in ins_len_counts.most_common())
 
             # Add missing bases to the counter, change * to del, and make dict
@@ -360,7 +362,7 @@ def main() -> None:
         sys.exit(0)
     df = pd.DataFrame.from_dict(var_info)
     # Reorder cols the lazy way
-    df = df[['position', 'chrom', 'A', 'C', 'T', 'G', 'del', 'ins',
+    df = df[['chrom', 'position', 'A', 'C', 'T', 'G', 'del', 'ins',
              'total_reads', 'percentage_nonref', 'ref_base',
              'variant_type', 'distribution'
             ]]

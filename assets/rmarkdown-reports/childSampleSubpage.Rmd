@@ -11,7 +11,7 @@ Row
 ------------------------------
 
 ```{r, results='asis', echo=FALSE, error=TRUE}
-if (isTRUE(segmented) && "reference" %in% names(sample_df)) {
+if (segmented) {
   catHeader("Segment Reference Name", level = 3)
   box_name <- current_reference
 } else {
@@ -23,7 +23,7 @@ valueBox(box_name, icon = "")
 ```
 
 ```{r, results='asis', echo=FALSE, error=TRUE}
-if (isTRUE(segmented) && "reference" %in% names(sample_df)) {
+if (segmented) {
   catHeader("Segment Genome Completeness", level = 3)
 } else {
   catHeader("Genome Completeness", level = 3)
@@ -39,7 +39,7 @@ valueBox(
 
 
 ```{r, results='asis', echo=FALSE, error=TRUE}
-if (isTRUE(segmented) && "reference" %in% names(sample_df)) {
+if (segmented) {
   catHeader("Segment Status", level = 3)
 } else {
   catHeader("Sample Status", level = 3)
@@ -190,47 +190,55 @@ Row
 ------------------------------
 ### {-}
 ```{r, echo=FALSE, error=TRUE}
-# Getting all the depth TSV files
 cov_f <- paste0("./base_coverages/", sample, ".per_base_coverage.bed")
-coverage <- read.table(cov_f, header = TRUE, sep = "\t")
-# Restrict to the current segment when segmented
-if (!is.na(current_reference) && "reference_name" %in% colnames(coverage)) {
-  coverage <- coverage[as.character(coverage$reference_name) == current_reference, ]
+if (file.exists(cov_f)) {
+  coverage <- read.table(cov_f, header = TRUE, sep = "\t")
+  # Restrict to the current segment when segmented
+  if (!is.na(current_reference) && "reference_name" %in% colnames(coverage)) {
+    coverage <- coverage[as.character(coverage$reference_name) == current_reference, ]
+  }
+  coverage <- select(coverage, position, depth)
+  # Set depths of 0 to 1 to allow continuous visualization with log plot
+  coverage$depth[coverage$depth == 0] <- 1
+} else {
+  coverage <- data.frame(position = numeric(0), depth = numeric(0))
 }
-coverage <- select(coverage, position, depth)
-# Set depths of 0 to 1 to allow continuous visualization with log plot
-coverage$depth[coverage$depth == 0] <- 1
 
 # Create the background shapes needed
-background_shapes <- list(
-  list(
-    type = "rect",
-    fillcolor = "red",
-    opacity = 0.2,
-    x0 = min(coverage$position),
-    x1 = max(coverage$position),
-    y0 = 1,
-    y1 = 10
-  ),
-  list(
-    type = "rect",
-    fillcolor = "yellow",
-    opacity = 0.2,
-    x0 = min(coverage$position),
-    x1 = max(coverage$position),
-    y0 = 10,
-    y1 = 30
-  ),
-  list(
-    type = "rect",
-    fillcolor = "green",
-    opacity = 0.2,
-    x0 = min(coverage$position),
-    x1 = max(coverage$position),
-    y0 = 30,
-    y1 = max(coverage$depth)
+if (nrow(coverage) > 0) {
+  background_shapes <- list(
+    list(
+      type = "rect",
+      fillcolor = "red",
+      opacity = 0.2,
+      x0 = min(coverage$position),
+      x1 = max(coverage$position),
+      y0 = 1,
+      y1 = 10
+    ),
+    list(
+      type = "rect",
+      fillcolor = "yellow",
+      opacity = 0.2,
+      x0 = min(coverage$position),
+      x1 = max(coverage$position),
+      y0 = 10,
+      y1 = 30
+    ),
+    list(
+      type = "rect",
+      fillcolor = "green",
+      opacity = 0.2,
+      x0 = min(coverage$position),
+      x1 = max(coverage$position),
+      y0 = 30,
+      y1 = max(coverage$depth)
+    )
   )
-)
+} else {
+  background_shapes <- list()
+}
+
 # Create plot
 depthp <- plot_ly(x = ~coverage$position, y = ~coverage$depth, type = "scatter", mode = "lines", line = list(color = "black")) %>%
   layout(
@@ -255,43 +263,53 @@ depthp
 
 ### {-}
 ```{r, echo=FALSE, error=TRUE}
-quality <- read.table(paste0("./base_qualities/", sample, ".baseq.stats.tsv"), sep = "\t", header = TRUE)
-# Restrict to the current segment when segmented
-if (!is.na(current_reference) && "chrom" %in% colnames(quality)) {
-  quality <- quality[as.character(quality$chrom) == current_reference, ]
+quality_f <- paste0("./base_qualities/", sample, ".baseq.stats.tsv")
+if (file.exists(quality_f)) {
+  quality <- read.table(quality_f, sep = "\t", header = TRUE)
+  # Restrict to the current segment when segmented
+  if (!is.na(current_reference) && "chrom" %in% colnames(quality)) {
+    quality <- quality[as.character(quality$chrom) == current_reference, ]
+  }
+} else {
+  quality <- data.frame(pos = numeric(0), rms_baseq = numeric(0))
 }
 custom_tickvals <- c(0,10,20,30)
 
 # Create the background shapes needed
-background_shapes <- list(
-  list(
-    type = "rect",
-    fillcolor = "red",
-    opacity = 0.2,
-    x0 = min(quality$pos),
-    x1 = max(quality$pos),
-    y0 = 0,
-    y1 = 20
-  ),
-  list(
-    type = "rect",
-    fillcolor = "yellow",
-    opacity = 0.2,
-    x0 = min(quality$pos),
-    x1 = max(quality$pos),
-    y0 = 20,
-    y1 = 30
-  ),
-  list(
-    type = "rect",
-    fillcolor = "green",
-    opacity = 0.2,
-    x0 = min(quality$pos),
-    x1 = max(quality$pos),
-    y0 = 30,
-    y1 = max(quality$rms_baseq)
+if (nrow(quality) > 0) {
+  background_shapes <- list(
+    list(
+      type = "rect",
+      fillcolor = "red",
+      opacity = 0.2,
+      x0 = min(quality$pos),
+      x1 = max(quality$pos),
+      y0 = 0,
+      y1 = 20
+    ),
+    list(
+      type = "rect",
+      fillcolor = "yellow",
+      opacity = 0.2,
+      x0 = min(quality$pos),
+      x1 = max(quality$pos),
+      y0 = 20,
+      y1 = 30
+    ),
+    list(
+      type = "rect",
+      fillcolor = "green",
+      opacity = 0.2,
+      x0 = min(quality$pos),
+      x1 = max(quality$pos),
+      y0 = 30,
+      y1 = max(quality$rms_baseq)
+    )
   )
-)
+} else {
+  background_shapes <- list()
+}
+
 # Plot
 qualityp <- plot_ly(quality ,x = ~quality$'pos', y = ~quality$'rms_baseq', type = "scatter", mode = "lines", line = list(color = "black")) %>%
   layout(

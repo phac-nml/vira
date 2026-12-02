@@ -246,10 +246,10 @@ process CREATE_SAMPLE_REPORT {
 
     input:
     tuple val(meta), path(qc_csv)
-    path coverage
-    path variation_csv
-    path variant_tsv
-    path base_qual
+    path(coverage)
+    path(variation_csv)
+    path(variant_tsv)
+    path(base_qual)
     path rmd_sample_subpage
     path rmd_sample_segment_subpage
     val segmented

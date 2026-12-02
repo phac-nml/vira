@@ -3,15 +3,9 @@ title: "VIRA Sample Report: `r params$sample_name`"
 output:
   flexdashboard::flex_dashboard:
     self_contained: true
-    self_contained: true
     orientation: rows
     vertical_layout: scroll
     mathjax: NULL
-    theme:
-      version: 4
-knitr:
-  opts_chunk:
-    fig_embed: false
     theme:
       version: 4
 knitr:
@@ -51,7 +45,9 @@ library(htmltools)
 sample_df <- fread(params$sample_df, header = TRUE)
 sample <- sample_df$sample[[1]]
 min_allele_freq <- params$min_allele_freq
-segmented <- params$segmented
+
+# Check if the results are for a segmented virus and use that as a variable
+segmented <- isTRUE(params$segmented) && "reference" %in% colnames(sample_df)
 
 # >>> DEFINE FUNCTIONS <<< #
 # Function: Section Headers
@@ -242,7 +238,7 @@ render_sample_page <- function(segment_df) {
 
 ```
 
-```{r, results='asis', echo=FALSE, eval=isTRUE(segmented) && "reference" %in% names(sample_df)}
+```{r, results='asis', echo=FALSE, eval=segmented}
 # Render the summary tab of the sample page when the virus is segmented
 catHeader("Summary", level = 1)
 catHeader("Row", level = 2)
@@ -269,7 +265,7 @@ create_sample_summary_table(sample_df, compact = FALSE)
 ```
 
 ```{r, sample_pages, results='asis', echo=FALSE}
-if (isTRUE(segmented) && "reference" %in% names(sample_df)) {
+if (segmented) {
   # Create tabs for each segment
   for (segment_reference in unique(as.character(sample_df$reference))) {
     segment_df <- sample_df[as.character(sample_df$reference) == segment_reference, ]

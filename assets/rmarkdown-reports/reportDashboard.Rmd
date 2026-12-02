@@ -3,15 +3,9 @@ title: "VIRA Sequencing Run Report"
 output:
   flexdashboard::flex_dashboard:
     self_contained: true
-    self_contained: true
     orientation: rows
     vertical_layout: scroll
     mathjax: NULL
-    theme:
-      version: 4
-knitr:
-  opts_chunk:
-    fig_embed: false
     theme:
       version: 4
 knitr:
@@ -79,6 +73,9 @@ is_control <- grepl(
 )
 has_controls <- any(is_control)
 control_df <- summary_df[is_control, ]
+
+# Check if the results are for a segmented virus and use that as a variable
+segmented <- isTRUE(params$segmented) && "reference" %in% colnames(summary_df)
 
 # Genome completeness colour palette
 get_genome_completeness_color <- function(value) {
@@ -167,7 +164,7 @@ valueBox(total_samples, icon = "")
 
 ### Total Passing Samples
 ```{r, passing_box, echo=FALSE, error=TRUE}
-if (isTRUE(params$segmented) && "reference" %in% colnames(summary_df)) {
+if (segmented) {
   # A segmented sample is only fully passing if all of its segments pass
   sample_pass_status <- summary_df %>%
     group_by(sample) %>%
@@ -179,20 +176,10 @@ if (isTRUE(params$segmented) && "reference" %in% colnames(summary_df)) {
 valueBox(passing_samples, icon = "")
 ```
 
-```{r, results='asis', echo=FALSE, eval=isTRUE(params$segmented) && "reference" %in% colnames(summary_df)}
+```{r, results='asis', echo=FALSE, eval=segmented}
 catHeader("Number of Segments", level = 3)
 num_segments <- length(unique(as.character(summary_df$reference)))
 valueBox(num_segments, icon = "")
-```
-
-### Run Name
-```{r, run_name_box, echo=FALSE, error=TRUE}
-if ("run_name" %in% colnames(summary_df)) {
-  run_name <- summary_df[1, 'run_name']
-} else {
-  run_name <- "NA"
-}
-valueBox(run_name, icon = "")
 ```
 
 ### Negative Control Status
@@ -228,17 +215,18 @@ Row {dataset-height=250}
 # Create a genome completeness plot, optionally selecting a segment.
 df <- select(summary_df, sample, any_of("reference"), genome_completeness)
 
-if (isTRUE(params$segmented) && "reference" %in% colnames(df)) {
+
+# Custom red-yellow-green colorscale (green = high completeness, red = low)
+completeness_colorscale <- list(
+  list(0, "rgb(165,0,38)"),
+  list(0.5, "rgb(255, 255, 191)"),
+  list(1, "rgb(0,104,55)")
+)
+
+if (segmented) {
   segment_data <- split(df, df$reference)
   segment_names <- names(segment_data)
   p <- plot_ly()
-
-  # Custom red-yellow-green colorscale (green = high completeness, red = low)
-  completeness_colorscale <- list(
-    list(0, "rgb(165,0,38)"),
-    list(0.5, "rgb(255,255,191)"),
-    list(1, "rgb(0,104,55)")
-  )
 
   for (i in seq_along(segment_data)) {
     p <- p %>%
@@ -252,7 +240,11 @@ if (isTRUE(params$segmented) && "reference" %in% colnames(df)) {
           cmin = 0,
           cmax = 1,
           showscale = TRUE,
-          colorbar = list(tickformat = ".0%", title = "")
+          colorbar = list(
+            tickmode = "array",
+            tickvals = c(0, 0.5, 1),
+            ticktext = c("0%", "50%", "100%")
+          )
         ),
         name = segment_names[[i]],
         visible = i == 1
@@ -268,16 +260,22 @@ if (isTRUE(params$segmented) && "reference" %in% colnames(df)) {
       method = "update",
       args = list(
         list(visible = visible),
-        list(title = segment_names[[i]])
+        list(title = paste("Sample Genome Completeness - Segment:", segment_names[[i]]))
       )
     )
   })
 
   p <- p %>%
     layout(
-      title = segment_names[[1]],
+      title = paste("Sample Genome Completeness - Segment:", segment_names[[1]]),
       xaxis = list(title = "Sample Name"),
-      yaxis = list(title = "Genome Completeness", tickformat = '.2%'),
+      yaxis = list(
+        title = "Genome Completeness",
+        range = c(0, 1),
+        fixedrange = TRUE,
+        dtick = 0.1,
+        tickformat = '.0%'
+      ),
       shapes = list(hline(0.9), hline(0.5)),
       updatemenus = list(list(
         type = "dropdown",
@@ -297,14 +295,30 @@ if (isTRUE(params$segmented) && "reference" %in% colnames(df)) {
     x = ~sample,
     y = ~genome_completeness,
     type = 'bar',
-    color = ~genome_completeness,
-    colors = "RdYlGn",
+    marker = list(
+      color = ~genome_completeness,
+      colorscale = completeness_colorscale,
+      cmin = 0,
+      cmax = 1,
+      showscale = TRUE,
+      colorbar = list(
+        tickmode = "array",
+        tickvals = c(0, 0.5, 1),
+        ticktext = c("0%", "50%", "100%")
+      )
+    ),
     name = ""
   ) %>%
     layout(
       title = "Sample Genome Completeness",
       xaxis = list(title = "Sample Name"),
-      yaxis = list(title = "Genome Completeness", tickformat = '.2%'),
+      yaxis = list(
+        title = "Genome Completeness",
+        range = c(0, 1),
+        fixedrange = TRUE,
+        dtick = 0.1,
+        tickformat = '.0%'
+      ),
       shapes = list(hline(0.9), hline(0.5))
     )
 }
@@ -381,7 +395,7 @@ table_options <- list(
     list(visible = FALSE, targets = 'completeness_int_color')
   )
 )
-if (isTRUE(params$segmented) && "reference" %in% colnames(summary_df)) {
+if (segmented) {
   table_options$rowGroup <- list(dataSrc = 0)
   table_options$orderFixed <- list(pre = list(list(0, "asc")))
   table_options$order <- list(list(1, "asc"))
@@ -405,7 +419,7 @@ summary_dt <- df %>%
   formatStyle('completeness_int_color',
     target = 'row',
     backgroundColor = styleEqual(c(1, 2, 3, 0),
-    c('', 'orange', '#FFFF66', '#FF6666')
+    c('', 'orange', '#FF6666', '#FFFF66')
   )) %>%
   formatStyle('Genome Completeness',
     background = styleColorBar(range(0,1), 'lightblue', angle = -90),
@@ -450,7 +464,7 @@ summary_depth_df <- long_df %>%
     .groups = "drop"
   )
 
-if (isTRUE(params$segmented)) {
+if (segmented) {
   # Single plot with a dropdown to toggle between segments, resetting the
   # x-axis range to each segment's own genome length when switched.
   depth_segment_data <- split(summary_depth_df, summary_depth_df$reference_name)
@@ -503,7 +517,7 @@ if (isTRUE(params$segmented)) {
       args = list(
         list(visible = visible),
         list(
-          title = list(text = depth_segment_names[[i]], x = 0.5),
+          title = list(text = paste("Median Genomic Read Depth - Segment:", depth_segment_names[[i]]), x = 0.5),
           xaxis = list(title = "Genome Position", range = c(0, depth_segment_lengths[[i]]), nticks = 10, showgrid = FALSE, gridcolor = "#dadce0", griddash = "dot", tickformat = ".0f")
         )
       )
@@ -512,7 +526,7 @@ if (isTRUE(params$segmented)) {
 
   p %>%
     layout(
-      title = list(text = depth_segment_names[[1]], x = 0.5),
+      title = list(text = paste("Median Genomic Read Depth - Segment:", depth_segment_names[[1]]), x = 0.5),
       xaxis = list(title = "Genome Position", range = c(0, depth_segment_lengths[[1]]), nticks = 10, showgrid = FALSE, gridcolor = "#dadce0", griddash = "dot", tickformat = ".0f"),
       yaxis = list(title = "Median read depth", rangemode = "tozero", showgrid = FALSE),
       showlegend = FALSE,
@@ -541,7 +555,7 @@ if (isTRUE(params$segmented)) {
       ), hoverinfo = "text") %>%
         add_ribbons(ymin = ~ymin, ymax = ~ymax, fillcolor = "rgba(0, 0, 255, 0.25)", line = list(color = "transparent"), name = "Mean ± SD", hoverinfo = "skip") %>%
         add_lines(y = ~median, line = list(color = "blue"), name = "Median read depth") %>%
-        layout(title = list(text = segment_name, x = 0.5),
+        layout(title = list(text = "Median Genomic Read Depth", x = 0.5),
           xaxis = list(title = "Genome Position", range = c(0, genome_length), nticks = 10, showgrid = FALSE, gridcolor = "#dadce0", griddash = "dot", tickformat = ".0f"),
           yaxis = list(title = "Median read depth", rangemode = "tozero", showgrid = FALSE),
           showlegend = FALSE
