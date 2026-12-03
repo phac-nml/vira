@@ -124,8 +124,7 @@ As with any approach, there are limitations to the VIRA workflow which include:
 
 1. Viruses require a reference genome to be run
    - No `de novo` assembly options available
-2. Final reporting for segmented viruses is still being evaluated and will be improved in future versions
-   - Relates to how to create the final QC table and reports
+2. Final reporting for segmented viruses is still being evaluated for the IRIDA Next JSON output.
 3. As a generic workflow defaults are set as sensibly as possible but may require adjustments based on the virus
    - For example, Mpox may require adjusting the Freebayes standard-filters argument to call variants in the ITRs
 
