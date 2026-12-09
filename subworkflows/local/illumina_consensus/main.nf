@@ -255,6 +255,7 @@ workflow WF_ILLUMINA_CONSENSUS {
     consensus               = ch_consensus              // channel: [ val(meta), file(consensus) ]
     bam                     = ch_bam_bai                // channel: [ val(meta), file(bam), file(bai) ]
     vcf                     = ch_vcf                    // channel: [ val(meta), file(vcf) ]
+    filtered_fastqs         = ch_filtered_fastqs.pass   // channel: [ val(meta), file(fastqs) ]
     empty_filtered_fastqs   = ch_filtered_fastqs.empty  // channel: [ val(meta), file(fastqs) ]
     versions                = ch_versions               // channel: [ path(versions.yml) ]
 }

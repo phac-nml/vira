@@ -15,13 +15,14 @@ process ARTIC_GUPPYPLEX {
     path("versions.yml"), emit: versions
 
     script:
+    def args = task.ext.args ?: ''
     // Fastq input can either be a directory or a set of fastq files
     //  Outputs are the same then after allowing a streamlined pipeline
     if ( fastq.isDirectory() ) {
         """
         artic guppyplex \\
+            $args \\
             --min-length ${params.min_length} \\
-            --max-length ${params.max_length} \\
             --output ${meta.id}.fastq \\
             --directory $fastq
 
@@ -36,8 +37,8 @@ process ARTIC_GUPPYPLEX {
         mkdir -p input_fastq
         mv $fastq input_fastq/
         artic guppyplex \\
+            $args \\
             --min-length ${params.min_length} \\
-            --max-length ${params.max_length} \\
             --output ${meta.id}.fastq \\
             --directory input_fastq
 

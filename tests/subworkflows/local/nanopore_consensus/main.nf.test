@@ -18,9 +18,9 @@ nextflow_workflow {
                 platform                = "nanopore"
                 no_pool_split           = true
                 primer_bed              = "${projectDir}/test_data/primer.bed"
+                max_length              = 0
                 // To keep consistent results from downsampled input
                 min_length              = 600
-                max_length              = 1600
                 min_qual_clair3         = 10
                 min_depth               = 15
                 normalise               = 0

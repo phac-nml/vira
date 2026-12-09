@@ -421,6 +421,11 @@ def main() -> None:
     for base_record in vcf:
         # Determine if any allele in the variant is an indel to handle it properly
         has_indel = False
+
+        # Means ref had no data at site so skip
+        if base_record.ref == "N":
+            continue
+
         for i in range(0, len(base_record.alts)):
             has_indel = has_indel or len(base_record.ref) != len(base_record.alts[i])
 

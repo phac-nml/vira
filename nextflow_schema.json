@@ -294,9 +294,9 @@
                 },
                 "max_length": {
                     "type": "integer",
-                    "default": 8000,
-                    "minimum": 50,
-                    "description": "Maximum read length to keep"
+                    "default": 0,
+                    "minimum": 0,
+                    "description": "Maximum read length to keep. Nanopore only, set to 0 to not have a maximum"
                 },
                 "fastp_adapter": {
                     "type": "string",
