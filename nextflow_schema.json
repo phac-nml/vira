@@ -296,7 +296,7 @@
                     "type": "integer",
                     "default": 0,
                     "minimum": 0,
-                    "description": "Maximum read length to keep. Nanopore only, set to 0 to not have a maximum"
+                    "description": "Maximum read length to keep. Nanopore only, set to 0 to not filter out at a maximum length"
                 },
                 "fastp_adapter": {
                     "type": "string",
