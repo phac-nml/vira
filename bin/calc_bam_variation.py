@@ -3,6 +3,7 @@
 import argparse
 import pysam
 import pandas as pd
+import math
 import re
 import sys
 from pathlib import Path
@@ -11,6 +12,21 @@ from collections import Counter
 
 # Global REGEXES
 INSERTION_PATTERN = re.compile(r"\d+")
+
+# Ambiguous base codes
+AMBIGUOUS_BASE_CODES = {
+    'R': ['A', 'G'],
+    'Y': ['C', 'T'],
+    'S': ['G', 'C'],
+    'W': ['A', 'T'],
+    'K': ['G', 'T'],
+    'M': ['A', 'C'],
+    'B': ['C', 'G', 'T'],
+    'D': ['A', 'G', 'T'],
+    'H': ['A', 'C', 'T'],
+    'V': ['A', 'C', 'G'],
+    'N': ['A', 'C', 'G', 'T']
+}
 
 # Bounds for int and float args
 def bounded_int(min_val: int | None, max_val: int | None):
@@ -33,6 +49,10 @@ def bounded_float(min_val: float | None, max_val: float | None):
             val = float(arg)
         except ValueError:
             raise argparse.ArgumentTypeError(f"'{arg}' is not a valid float.")
+        if not math.isfinite(val):
+            raise argparse.ArgumentTypeError(
+                f"'{arg}' is not a finite float."
+            )
         if min_val is not None and val < min_val:
             raise argparse.ArgumentTypeError(f"Value must be at least {min_val}.")
         if max_val is not None and val > max_val:
@@ -167,8 +187,19 @@ def calculate_non_ref_percent(pileup_dict: dict, ref_base: str) -> float:
     total = pileup_dict["total_reads"]
     non_ref_percent = 0
 
-    if ref_base != "N":
+    if ref_base not in AMBIGUOUS_BASE_CODES.keys():
         ref_base_count = pileup_dict[ref_base]
+        if total == 0:
+            non_ref_percent = 0
+        elif ref_base_count == 0:
+            non_ref_percent = 100
+        else:
+            non_ref_percent = round((100 - ((ref_base_count / total) * 100)), 2)
+    # Ns always non_ref_percent at 0 as they are considered unknown bases
+    elif ref_base != "N":
+        # For ambiguous bases, consider all possible bases to calculate
+        possible_bases = AMBIGUOUS_BASE_CODES[ref_base]
+        ref_base_count = sum(pileup_dict.get(base, 0) for base in possible_bases)
         if total == 0:
             non_ref_percent = 0
         elif ref_base_count == 0:
@@ -298,16 +329,19 @@ def parse_variation_from_bam(bamfile: str, ref_dict: dict, base_q: int,
             continue
 
         # Based on pysam docs for iterating over each base and Piranha's variation analysis
-        for pileupcolumn in bamfile.pileup(chrom, min_base_quality=base_q, min_mapping_quality=map_q):
+        #  Also add max_depth to avoid excessive memory usage
+        for pileupcolumn in bamfile.pileup(
+            chrom,
+            min_base_quality=base_q,
+            min_mapping_quality=map_q,
+            max_depth=10000
+        ):
             # Set vars to make access more concise and easier
-            num_reads = pileupcolumn.get_num_aligned()
             zero_idx_pos = pileupcolumn.reference_pos
-            
             ref_base = chrom_ref_dict[zero_idx_pos] if zero_idx_pos < len(chrom_ref_dict) else 'N'
 
-            # Exit as early as possible if it is NOT a variant that is > min_report_percent
-            #  Also stops 0 read locations from making it in
-            if num_reads < min_read_count:
+            #  Stops 0 read locations from making it in
+            if pileupcolumn.n == 0:
                 continue
 
             # For each read in the specific position, count total base found
@@ -323,6 +357,8 @@ def parse_variation_from_bam(bamfile: str, ref_dict: dict, base_q: int,
 
             # Reset num_reads to only the informative reads saved in our counter
             num_reads = sum(case_insensitive_pos_counter.values())
+            if num_reads < min_read_count:
+                continue
 
             # Positions before deletions have "-" in them with the deletion length along with the next positions
             #  containing *s for the deletions. We are going to summarize deletions basd on the *s so need
@@ -345,8 +381,8 @@ def parse_variation_from_bam(bamfile: str, ref_dict: dict, base_q: int,
 
                 # Track specific length insertions to summarize
                 ins_len_counts = Counter(
-                    f"{m.group(0)}bp" 
-                    for x in ins_list 
+                    f"{m.group(0)}bp"
+                    for x in ins_list
                     if (m := INSERTION_PATTERN.search(x))
                 )
                 ins_summary_str = ", ".join(f"{length}: {count}" for length, count in ins_len_counts.most_common())
@@ -395,8 +431,19 @@ def main() -> None:
     parser = init_parser()
     args = parser.parse_args()
 
-    # Get the name and check BAM file for analysis
+    # Validate BAM file existence and format
     path_bam = Path(args.bam)
+    if not path_bam.is_file():
+        print(f"Error: {args.bam} does not exist")
+        sys.exit(1)
+    if not path_bam.suffix == ".bam":
+        print(f"Error: {args.bam} is not a .BAM file")
+        sys.exit(1)
+    if not path_bam.with_name(f"{path_bam.name}.bai").is_file():
+        print(f"Error: {args.bam}.bai index file is missing. Index with samtools index and rerun")
+        sys.exit(1)
+
+    # Determine sample name based on user input or BAM file name
     if args.sample:
         sample_name = args.sample
     else:

@@ -132,7 +132,7 @@ def yield_alt_base(cigar: str, alt: str) -> Generator:
             alt_pos += 1
 
 
-def calculate_vafs(record: pysam.VariantRecord) -> list:
+def calculate_vafs(record: pysam.VariantRecord) -> Optional[list]:
     """Calculate the variant allele fraction for each alt allele using freebayes' read/alt observation tags
 
     Params
@@ -141,13 +141,28 @@ def calculate_vafs(record: pysam.VariantRecord) -> list:
 
     Returns
     -------
-        list: Containing VAFs for each alt allele
+        list: Containing VAFs for each alt allele, or None if the record is missing or malformed
     """
+    if not record.alts:
+        return None
+
+    try:
+        dp = int(record.info["DP"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    if dp <= 0:
+        return None
+
+    ao_values = record.info.get("AO")
+    if ao_values is None:
+        return None
+    if len(ao_values) != len(record.alts):
+        return None
+
     vafs = list()
-    for i in range(0, len(record.alts)):
-        alt_reads = int(record.info["AO"][i])
-        vaf = round(float(alt_reads) / float(record.info["DP"]), 4)
-        vafs.append(vaf)
+    for alt_count in ao_values:
+        alt_reads = int(alt_count)
+        vafs.append(round(float(alt_reads) / dp, 4))
     return vafs
 
 
@@ -219,6 +234,8 @@ def handle_sub(vcf_header: pysam.VariantHeader, record: pysam.VariantRecord) -> 
     # This can handle multi-allelic MNPs and the typical case of a biallelic SNP
     sub_length = len(record.ref)
     vafs = calculate_vafs(record)
+    if vafs is None:
+        return output
 
     # Calculate the VAF of each base at each position of the MNP
     base_frequency = list()
@@ -278,6 +295,8 @@ def handle_indel(vcf_header: pysam.VariantHeader, record: pysam.VariantRecord, m
     """
     output = list()
     vafs = calculate_vafs(record)
+    if vafs is None:
+        return output
 
     # Special case, if we have evidence for multiple possible indels (eg CTTT -> C, CTTT -> CT)
     #  we decide whether to apply an indel based on the summed VAF across all alt alleles, then
@@ -298,24 +317,32 @@ def handle_indel(vcf_header: pysam.VariantHeader, record: pysam.VariantRecord, m
             max_vaf = value
             best_vaf_idx = idx
 
-    # Have to add the sub evaluation if the prevalent mutation is a SNP instead of an indel
+    # Have to add snp evaluation if the prevalent mutation is a SNP instead of an indel
     #  Otherwise we have incorrect results
     if len(record.ref) == len(record.alts[best_vaf_idx]):
         output = handle_sub(vcf_header, record)
     else:
         # Check that all the indel specific positions are properly covered to allow the variant to be kept!
         #  Deletions follow normal site postions, insertions are based on the reference position before the ins
+        chrom_depth_map = depth_map.get(record.chrom)
+        if not chrom_depth_map:
+            print(
+                f"Warning: No depth information available for chrom '{record.chrom}' "
+                f"(record at {record.chrom}:{record.pos}). Skipping indel."
+            )
+            return output
+
         reference_pos = record.pos
         for base in yield_alt_base(record.info['CIGAR'][best_vaf_idx], record.alts[best_vaf_idx]):
             if base == '-':
-                if depth_map[record.chrom][reference_pos] < min_depth:
+                if chrom_depth_map.get(reference_pos, 0) < min_depth:
                     return output
             elif base == '+':
                 # Have to -= 1 to get the reference position before the insertion
                 #  As we add one each time, we have to subtract one each time
                 #  Only issue is the slowdown now that we've already checked the spot
                 reference_pos -= 1
-                if depth_map[record.chrom][reference_pos] < min_depth:
+                if chrom_depth_map.get(reference_pos, 0) < min_depth:
                     return output
             reference_pos += 1
 
@@ -330,24 +357,27 @@ def handle_indel(vcf_header: pysam.VariantHeader, record: pysam.VariantRecord, m
     return output
 
 
-def get_base_code(base_frequencies: dict, consensus_ambiguity_threshold: float) -> Tuple[str, frozenset]:
+def get_base_code(base_frequencies: dict, consensus_ambiguity_threshold: float) -> Tuple[str, Tuple]:
     """Determine which base(s) are above the 1 - consensus ambiguity threshold and return single IUPAC code
 
     Params
     ------
         base_frequencies (dict): Dict containing the float frequencies of each base for the position
-        ambiguity_threshold (float): Ambiguity threshold to include base as significant for position
+        consensus_ambiguity_threshold (float): Ambiguity threshold to include base as significant for position
 
     Returns
     -------
-        Tuple: String IUPAC code along with the frozenset of significant bases identified
+        Tuple: String IUPAC code along with the tuple of significant bases identified
     """
     # Find bases with frequencies above consensus ambiguity threshold
     threshold = 1 - consensus_ambiguity_threshold
-    significant_bases = {k for k, v in base_frequencies.items() if v >= threshold}
+    significant_bases = tuple(
+        base for base in ("A", "C", "G", "T")
+        if base_frequencies.get(base, 0.0) >= threshold
+    )
 
     # Look up the Consensus or IUPAC code for the set of significant bases
-    return iupac_map.get(frozenset(significant_bases), 'N'), frozenset(significant_bases)
+    return iupac_map.get(frozenset(significant_bases), 'N'), significant_bases
 
 
 def init_parser() -> argparse.ArgumentParser:
@@ -356,7 +386,7 @@ def init_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=description)
 
     parser.add_argument('-v', '--variants-output', required=True,
-            help="The output file name for the filtered variants with no MNP splitting and added VAF calculations (VCF)")
+            help="The output file name for variants passing filters keeping all information and just adding the VAF calculations (VCF)")
 
     parser.add_argument('-c', '--consensus-sites-output', required=True,
             help="The output file name for split MNP variants and IUPAC variants that will be applied to generate the consensus sequence (VCF)")
@@ -368,16 +398,16 @@ def init_parser() -> argparse.ArgumentParser:
             help="Minimum depth to mark a variant as low depth. Depth filtering should be done with the Freebayes argument")
 
     parser.add_argument('-l', '--lower-ambiguity-frequency', type=float, default=0.25,
-            help="Variants with frequency less than -l will be discarded entirely")
+            help="Variants with frequency less than or equal to -l will be discarded entirely")
 
     parser.add_argument('-u', '--upper-ambiguity-frequency', type=float, default=0.75,
-            help="Substitution variants with frequency less than -u will be encoded with IUPAC ambiguity codes based on underlying variation")
+            help="Substitution variants with frequency less than or equal to -u will be encoded with IUPAC ambiguity codes based on underlying variation")
 
     parser.add_argument('-m', '--minimum-indel-threshold', type=float, default=0.60,
-            help="Indel variants with frequency less than the -m threshold will be skipped")
+            help="Indel variants with frequency less than or equal to the -m threshold will be skipped")
 
     parser.add_argument('-q', '--min-quality', type=int, default=0,
-            help="Minimum quality to call a variant")
+            help="Minimum quality that variants must be above to call")
 
     parser.add_argument('-n', '--no-frameshifts', action="store_true",
             help="Skip indel mutations that are not divisible by 3")
@@ -401,7 +431,8 @@ def main() -> None:
     vcf = pysam.VariantFile(open(args.invcf))
     out_header = vcf.header
 
-    # Open the filtered only output VCF file to write unmodified accepted variants along with the addition of their VAFs
+    # Open the filtered only output VCF file to write UNMODIFIED passing variants
+    #  with just the addition of the calculated VAFs. Its record-level
     out_header.info.add("VAF", number="A", type='Float', description="Variant allele fraction, called from observed reference/alt reads")
     filtered_variants_out = pysam.VariantFile(args.variants_output, 'w', header=out_header)
 
@@ -434,8 +465,12 @@ def main() -> None:
         #  Freebayes calculates depth in a way that isn't easy to reproduce so we are going to flag
         #  these sites but not drop them here and instead mask them downstream if they do have too few reads
         # And then the True/False is for tracking
-        depth = base_record.info["DP"]
         low_depth = False
+        try:
+            depth = int(base_record.info["DP"])
+        except (KeyError, ValueError):
+            print(f"Warning: No depth information for record at {base_record.chrom}:{base_record.pos}")
+            continue
         if depth < args.mark_depth:
             low_depth = True
 
@@ -452,45 +487,45 @@ def main() -> None:
         #  For out_tuple, its formatted as: ( record, base_frequency dict )
         accept_variant = False
         for out_tuple in out_records:
-            final_record = out_tuple[0]
+            final_vcf_record = out_tuple[0]
+            base_frequency_d = out_tuple[1]
 
-            # Should have resolved MNP sites to just be 1
-            assert(len(final_record.alts) == 1)
-            is_indel = len(final_record.ref) != len(final_record.alts[0])
+            is_indel = len(final_vcf_record.ref) != len(final_vcf_record.alts[0])
 
             ### Filters for Poor Variants ###
             # Add final VAF value
-            vaf = round(final_record.info["VAF"][0], 4)
+            vaf = round(final_vcf_record.info["VAF"][0], 4)
 
             # Discard low frequency variants lower than our minimum ambiguity threshold
-            if vaf < args.lower_ambiguity_frequency:
+            if vaf <= args.lower_ambiguity_frequency:
                 continue
 
             # Discard low quality sites as recommended by freebayes
-            if base_record.qual <= args.min_quality:
+            #  Records missing QUAL entirely can't be confirmed to pass so discard them too
+            if base_record.qual is None or base_record.qual <= args.min_quality:
                 continue
 
             # Discard fs indels if provided the arg
             if is_indel:
-                base_change = len(final_record.alts[0]) - len(final_record.ref)
+                base_change = len(final_vcf_record.alts[0]) - len(final_vcf_record.ref)
                 if base_change % 3 != 0 and args.no_frameshifts:
                     continue
 
             ### Setup basic TSV/VCF output requirements ###
             tsv_tag = "PASS"
             consensus_tag = "None"
-            consensus_base = final_record.alts[0]
+            consensus_base = final_vcf_record.alts[0]
             genotype = (1,)
 
             # High-frequency subs and indels are always applied without ambiguity
             #  We don't have to do an indel VAF check here as it is dealt with in handle_indel
-            if vaf > args.upper_ambiguity_frequency or is_indel:
+            if vaf >= args.upper_ambiguity_frequency or is_indel:
                 consensus_tag = "consensus"
                 if is_indel:
                     consensus_tag = "indel"
-            # Otherwise data is between the upper and lower frequency so setup and apply IUPAC
+            # Otherwise data is between the upper and lower frequency so setup and apply IUPAC code
             else:
-                iupac_base, fzset = get_base_code(out_tuple[1], args.upper_ambiguity_frequency)
+                iupac_base, sig_bases = get_base_code(base_frequency_d, args.upper_ambiguity_frequency)
 
                 # Set designation based on if the iupac base is actually an IUPAC or if the ambiguity is from DEL reads
                 #  If its from DEL reads we don't want to later call it an IUPAC variant
@@ -503,18 +538,17 @@ def main() -> None:
 
                 # Set genotype for bcftools with the `-I` arg to properly use
                 #  `-I` will apply an IUPAC based on the given genotype (ex. (0,1) will give an IUPAC based on the ref and alt)
-                if final_record.ref in fzset:
-                    genotype = tuple(range(0, len(fzset)))
-                    # Can't manip fzset inplace so rewrite
-                    #  Need to take the reference out as we add the fzset bases back into the alt
-                    tmp_set = fzset - {final_record.ref}
-                    fzset = tmp_set
+                if final_vcf_record.ref in sig_bases:
+                    genotype = tuple(range(0, len(sig_bases)))
+                    # Can't manip sig_bases inplace so rewrite
+                    #  Need to take the reference out as we add the sig_bases back into the alt
+                    sig_bases = tuple(b for b in sig_bases if b != final_vcf_record.ref)
                 else:
-                    genotype = tuple(range(1, len(fzset) + 1))
+                    genotype = tuple(range(1, len(sig_bases) + 1))
 
                 # Setting up to write to the consensus VCF file and to track what the base is
-                final_record.alts = fzset
-                vaf = sum([v for k, v in out_tuple[1].items() if k in fzset])
+                final_vcf_record.alts = sig_bases
+                vaf = sum([v for k, v in base_frequency_d.items() if k in sig_bases])
                 consensus_base = iupac_base
 
             # If variant has been kept at low depth keep track of that
@@ -523,19 +557,19 @@ def main() -> None:
 
 
             # Output for consensus generation and reporting
-            final_record.info["ConsensusTag"] = consensus_tag
-            final_record.info["ConsensusBase"] = consensus_base
-            final_record.samples[0]['GT'] = genotype
-            consensus_variants_out.write(final_record)
+            final_vcf_record.info["ConsensusTag"] = consensus_tag
+            final_vcf_record.info["ConsensusBase"] = consensus_base
+            final_vcf_record.samples[0]['GT'] = genotype
+            consensus_variants_out.write(final_vcf_record)
 
             # Setting up for TSV output for later reporting
             #  Format: chrom, pos, ref, alt, qual, depth, vaf, tag
             tsv_data_list.append([
-                final_record.chrom,
-                final_record.pos,
-                final_record.ref,
-                ','.join(final_record.alts),
-                int(final_record.qual),
+                final_vcf_record.chrom,
+                final_vcf_record.pos,
+                final_vcf_record.ref,
+                ','.join(final_vcf_record.alts),
+                int(final_vcf_record.qual),
                 depth,
                 vaf,
                 tsv_tag
@@ -547,7 +581,14 @@ def main() -> None:
 
         # Write the base record with the added VAF calculation to the final filtered VCF file
         if accept_variant:
-            base_record.info["VAF"] = calculate_vafs(base_record)
+            base_vafs = calculate_vafs(base_record)
+            if base_vafs is None:
+                print(
+                    "Warning: Unable to recompute VAF for record at "
+                    f"{base_record.chrom}:{base_record.pos} when writing the filtered VCF. Skipping."
+                )
+                continue
+            base_record.info["VAF"] = base_vafs
             filtered_variants_out.write(base_record)
 
     # Write to TSV at the end
