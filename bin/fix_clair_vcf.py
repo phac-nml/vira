@@ -9,9 +9,11 @@ Reliant on bcftools for compression and indexing.
 """
 
 import argparse
-import pysam
 import gzip
 import os
+
+import pysam
+
 
 # Parse command-line arguments
 def parse_arguments():
@@ -25,9 +27,15 @@ def parse_arguments():
         "-o", "--output", required=True, help="Path to the output VCF file."
     )
     parser.add_argument(
-        "-q", "--quality", required=False, default=5, type=int, help="Minimum quality score to pass a variant."
+        "-q",
+        "--quality",
+        required=False,
+        default=5,
+        type=int,
+        help="Minimum quality score to pass a variant.",
     )
     return parser.parse_args()
+
 
 def fix_non_ascii(input_vcf: str) -> str:
     """
@@ -35,34 +43,42 @@ def fix_non_ascii(input_vcf: str) -> str:
     Returns path to a temp clean vcf file
     """
     # Temp vcf
-    if input_vcf.endswith('.vcf.gz'):
+    if input_vcf.endswith(".vcf.gz"):
         vcf_fix = input_vcf.replace(".vcf.gz", "_clean.vcf")
     else:
         vcf_fix = input_vcf.replace(".vcf", "_clean.vcf")
 
     # In case input is zipped
-    zip = input_vcf.endswith('.gz')
+    zip = input_vcf.endswith(".gz")
     open_func = gzip.open if zip else open
-    read_mode = 'rt' if zip else 'r'
+    read_mode = "rt" if zip else "r"
 
     # Clean any non-ASCII characters from vcf
-    with open_func(input_vcf, read_mode, encoding='utf-8', errors='replace') as vcf_in, \
-    open(vcf_fix, 'w', encoding='ascii', errors='replace') as vcf_out:
+    with (
+        open_func(input_vcf, read_mode, encoding="utf-8", errors="replace") as vcf_in,
+        open(vcf_fix, "w", encoding="ascii", errors="replace") as vcf_out,
+    ):
         for line in vcf_in:
             vcf_out.write(line)
 
     return vcf_fix
 
+
 def main() -> None:
     args = parse_arguments()
 
-    irrelevant_filters = {"VariantCluster", "MultiHap", "NoAncestry", "NonSomatic", "Realignment"}
+    irrelevant_filters = {
+        "VariantCluster",
+        "MultiHap",
+        "NoAncestry",
+        "NonSomatic",
+        "Realignment",
+    }
 
     # Fix non-ASCII characters because ClairS headers
     cleaned_vcf = fix_non_ascii(args.input)
 
-    with pysam.VariantFile(cleaned_vcf, 'r') as vcf_in:
-
+    with pysam.VariantFile(cleaned_vcf, "r") as vcf_in:
         new_header = vcf_in.header.copy()
 
         # Remove irrelevent filters (i.e. for euks/diploid)
@@ -73,8 +89,10 @@ def main() -> None:
         # Now add LowQual here because it gets assigned for any filter failed, we will add back based on the qual threshold
         irrelevant_filters.add("LowQual")
 
-        output_file = args.output if args.output.endswith('.gz') else f"{args.output}.gz"
-        with pysam.VariantFile(output_file, 'wz', header=new_header) as vcf_out:
+        output_file = (
+            args.output if args.output.endswith(".gz") else f"{args.output}.gz"
+        )
+        with pysam.VariantFile(output_file, "wz", header=new_header) as vcf_out:
             for record in vcf_in:
                 # Grab Qscore from info field
                 gq_value = record.samples[0].get("GQ", 0)
@@ -104,6 +122,7 @@ def main() -> None:
     pysam.tabix_index(output_file, preset="vcf", force=True)
 
     print(f"Updated VCF saved as {output_file}")
+
 
 if __name__ == "__main__":
     main()

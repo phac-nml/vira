@@ -1,14 +1,14 @@
 # Config file for Python. Mostly used to configure linting of bin/*.py with Ruff.
 # Should be kept the same as nf-core/tools to avoid fighting with template synchronisation.
 [tool.ruff]
-line-length = 120
+line-length = 88
 target-version = "py310"
 cache-dir = "~/.cache/ruff"
 include = ["bin/**/*.py"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I"]
-ignore = ["F401", "E501"]
+ignore = ["F401", "E501", "F841"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["nf_core"]

@@ -4,12 +4,14 @@ Script to create a genomic depth mask for consensus generation
     Adapted from https://github.com/artic-network/fieldbioinformatics/blob/master/artic/make_depth_mask.py
     to remove the need for RG tags steps for non-amplicon data
 """
-from Bio import SeqIO
+
 import itertools
-import numpy as np
 import os
-import pysam
 import sys
+
+import numpy as np
+import pysam
+from Bio import SeqIO
 
 
 def collect_depths(bamfile, refName, minDepth, ignoreDeletions):
@@ -72,12 +74,12 @@ def collect_depths(bamfile, refName, minDepth, ignoreDeletions):
         for op, length in read.cigartuples:
             if op in (0, 7, 8):
                 # M, =, X — match/mismatch: consumes reference, count depth
-                depths[ref_pos:ref_pos + length] += 1
+                depths[ref_pos : ref_pos + length] += 1
                 ref_pos += length
             elif op == 2:
                 # D — deletion: consumes reference, count unless ignoreDeletions
                 if not ignoreDeletions:
-                    depths[ref_pos:ref_pos + length] += 1
+                    depths[ref_pos : ref_pos + length] += 1
                 ref_pos += length
             elif op == 3:
                 # N — reference skip (splice/amplicon gap): consumes reference, do not count
@@ -104,7 +106,6 @@ def intervals_extract(iterable):
 
 
 def go(args):
-
     # open the reference sequence and collect the sequence header and sequence length of the first record
     records = [x for x in SeqIO.parse(args.reference, "fasta")]
     intervals = []
@@ -114,12 +115,7 @@ def go(args):
         seqlength = len(record.seq)
 
         # collect the depths from the pileup, replacing any depth<minDepth with 0
-        depths = collect_depths(
-            args.bamfile,
-            seqid,
-            args.depth,
-            args.ignore_deletions
-        )
+        depths = collect_depths(args.bamfile, seqid, args.depth, args.ignore_deletions)
 
         # check the number of positions in the reported depths matches the reference sequence
         if len(depths) != seqlength:

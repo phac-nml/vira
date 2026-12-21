@@ -10,7 +10,7 @@
 #   - TSV output for easier downstream visualiazation and reporting
 #   - Code adjustments and comments for why decisions were made and keeping track of variables better
 
-""" Process FreeBayes VCF records into consensus-ready variant calls
+"""Process FreeBayes VCF records into consensus-ready variant calls
 
 Inputs
 -------
@@ -30,34 +30,35 @@ Outputs
 """
 
 import argparse
-import pysam
-from collections import defaultdict
 import csv
-import subprocess
 import re
-from typing import Optional, Tuple, Generator
+import subprocess
+from collections import defaultdict
+from typing import Generator, Optional, Tuple
+
+import pysam
 
 # Set for iupac assignment
 iupac_map = {
-    frozenset(['A']): 'A',
-    frozenset(['T']): 'T',
-    frozenset(['C']): 'C',
-    frozenset(['G']): 'G',
-    frozenset(['A', 'C']): 'M',
-    frozenset(['A', 'G']): 'R',
-    frozenset(['A', 'T']): 'W',
-    frozenset(['C', 'G']): 'S',
-    frozenset(['C', 'T']): 'Y',
-    frozenset(['G', 'T']): 'K',
-    frozenset(['A', 'C', 'G']): 'V',
-    frozenset(['A', 'C', 'T']): 'H',
-    frozenset(['A', 'G', 'T']): 'D',
-    frozenset(['C', 'G', 'T']): 'B',
-    frozenset(['A', 'C', 'G', 'T']): 'N'
+    frozenset(["A"]): "A",
+    frozenset(["T"]): "T",
+    frozenset(["C"]): "C",
+    frozenset(["G"]): "G",
+    frozenset(["A", "C"]): "M",
+    frozenset(["A", "G"]): "R",
+    frozenset(["A", "T"]): "W",
+    frozenset(["C", "G"]): "S",
+    frozenset(["C", "T"]): "Y",
+    frozenset(["G", "T"]): "K",
+    frozenset(["A", "C", "G"]): "V",
+    frozenset(["A", "C", "T"]): "H",
+    frozenset(["A", "G", "T"]): "D",
+    frozenset(["C", "G", "T"]): "B",
+    frozenset(["A", "C", "G", "T"]): "N",
 }
 
 
-def create_depth_map(bam: str, ignore_del = False) -> dict:
+def create_depth_map(bam: str, ignore_del=False) -> dict:
     """Create map of { chrom: {pos: depth} } based on input bam file using samtools depth
 
     Params
@@ -70,22 +71,18 @@ def create_depth_map(bam: str, ignore_del = False) -> dict:
         Dict of  {chrom: {positional: depth} }
     """
     depth_map = defaultdict(dict)
-    cmd = ['samtools', 'depth', '-aa', bam]
+    cmd = ["samtools", "depth", "-aa", bam]
     if not ignore_del:
-        cmd.append('-J')
+        cmd.append("-J")
 
     with subprocess.Popen(
-        cmd,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        bufsize=1
+        cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1
     ) as process:
         # Try/Finally loop recommended to handle potential errors and cleanup the process after
         try:
             for line in process.stdout:
                 # chrom - pos - depth
-                pos_data = line.strip().split('\t')
+                pos_data = line.strip().split("\t")
                 depth_map[str(pos_data[0])][int(pos_data[1])] = int(pos_data[2])
         finally:
             if process.poll() is None:
@@ -94,8 +91,14 @@ def create_depth_map(bam: str, ignore_del = False) -> dict:
 
         # 0 is good return code, -15 is like closing streaming or something
         if process.returncode not in [0, -15]:
-            stderr_output = process.stderr.read().split('\n')[0] # One line to make reading it easier, can get more rerunning command locally
-            raise RuntimeError(f"Samtools subcommand exited with code {process.returncode}: {stderr_output}")
+            stderr_output = process.stderr.read().split(
+                "\n"
+            )[
+                0
+            ]  # One line to make reading it easier, can get more rerunning command locally
+            raise RuntimeError(
+                f"Samtools subcommand exited with code {process.returncode}: {stderr_output}"
+            )
 
     return depth_map
 
@@ -112,21 +115,21 @@ def yield_alt_base(cigar: str, alt: str) -> Generator:
     -------
         Generator: alt base for each ref position
     """
-    parts = re.findall(r'(\d+)([MXID])', cigar)
-    expanded_cigar = ''.join(int(n) * op for n, op in parts)
+    parts = re.findall(r"(\d+)([MXID])", cigar)
+    expanded_cigar = "".join(int(n) * op for n, op in parts)
 
     alt_pos = 0
     # To check for complex variants that have both an ins and a del such that REF and ALT are the same length
     #  and the variant is run through handle_sub where they end up creating multiple snps and not an indel
-    not_indel = expanded_cigar.count('D') == expanded_cigar.count('I')
+    not_indel = expanded_cigar.count("D") == expanded_cigar.count("I")
     for cigar_str in expanded_cigar:
-        if cigar_str in ['I', 'D'] and not_indel:
+        if cigar_str in ["I", "D"] and not_indel:
             continue
-        elif cigar_str == 'I':
+        elif cigar_str == "I":
             alt_pos += 1
-            yield '+'
-        elif cigar_str == 'D':
-            yield '-'
+            yield "+"
+        elif cigar_str == "D":
+            yield "-"
         else:
             yield alt[alt_pos]
             alt_pos += 1
@@ -166,8 +169,14 @@ def calculate_vafs(record: pysam.VariantRecord) -> Optional[list]:
     return vafs
 
 
-def make_simple_record(vcf_header: pysam.VariantHeader, parent_record: pysam.VariantRecord,
-                       position: int, ref: str, alt: str, vaf: float) -> pysam.VariantRecord:
+def make_simple_record(
+    vcf_header: pysam.VariantHeader,
+    parent_record: pysam.VariantRecord,
+    position: int,
+    ref: str,
+    alt: str,
+    vaf: float,
+) -> pysam.VariantRecord:
     """Make a simple VCF record with the minimal information needed for the consensus vcf output
 
     Params
@@ -183,11 +192,11 @@ def make_simple_record(vcf_header: pysam.VariantHeader, parent_record: pysam.Var
     -------
         VariantRecord: Simple positional variant record for consensus vcf output
     """
-    r = vcf_header.new_record() # blank header
+    r = vcf_header.new_record()  # blank header
     r.chrom = parent_record.chrom
     r.pos = position
     r.ref = ref
-    r.alts = [ alt ]
+    r.alts = [alt]
     r.qual = parent_record.qual
     r.info["DP"] = parent_record.info["DP"]
     r.info["VAF"] = vaf
@@ -240,18 +249,18 @@ def handle_sub(vcf_header: pysam.VariantHeader, record: pysam.VariantRecord) -> 
     # Calculate the VAF of each base at each position of the MNP
     base_frequency = list()
     for i in range(0, sub_length):
-        base_frequency.append({ "A": 0.0, "C": 0.0, "G": 0.0, "T": 0.0})
+        base_frequency.append({"A": 0.0, "C": 0.0, "G": 0.0, "T": 0.0})
 
-    for alt, vaf, cigar in zip(record.alts, vafs, record.info['CIGAR']):
+    for alt, vaf, cigar in zip(record.alts, vafs, record.info["CIGAR"]):
         local_var_idx = 0
         for base in yield_alt_base(cigar, alt):
             # Dels are at reference sites, ins not so up idx for dels
             #  Skip both as they don't have site specific ACGT counts
             #  and we aren't adding dels to the site VAFs
-            if base == '-':
+            if base == "-":
                 local_var_idx += 1
                 continue
-            elif base == '+':
+            elif base == "+":
                 continue
             base_frequency[local_var_idx][base] += vaf
             local_var_idx += 1
@@ -264,7 +273,14 @@ def handle_sub(vcf_header: pysam.VariantHeader, record: pysam.VariantRecord) -> 
         max_b = base_max(base_frequency[i], record.ref[i])
         if max_b is None:
             continue
-        r = make_simple_record(vcf_header, record, record.pos + i, record.ref[i], max_b, base_frequency[i][max_b])
+        r = make_simple_record(
+            vcf_header,
+            record,
+            record.pos + i,
+            record.ref[i],
+            max_b,
+            base_frequency[i][max_b],
+        )
 
         # Make sure the reference base is accounted for if we need to assign an IUPAC for the site
         total_vafs = sum(vafs)
@@ -277,8 +293,13 @@ def handle_sub(vcf_header: pysam.VariantHeader, record: pysam.VariantRecord) -> 
     return output
 
 
-def handle_indel(vcf_header: pysam.VariantHeader, record: pysam.VariantRecord, min_indel_threshold: float,
-                 min_depth: int, depth_map: dict) -> list:
+def handle_indel(
+    vcf_header: pysam.VariantHeader,
+    record: pysam.VariantRecord,
+    min_indel_threshold: float,
+    min_depth: int,
+    depth_map: dict,
+) -> list:
     """Process *indel* variants found by freebayes into a variant that can be applied to the final consensus sequence
 
     Params
@@ -333,11 +354,13 @@ def handle_indel(vcf_header: pysam.VariantHeader, record: pysam.VariantRecord, m
             return output
 
         reference_pos = record.pos
-        for base in yield_alt_base(record.info['CIGAR'][best_vaf_idx], record.alts[best_vaf_idx]):
-            if base == '-':
+        for base in yield_alt_base(
+            record.info["CIGAR"][best_vaf_idx], record.alts[best_vaf_idx]
+        ):
+            if base == "-":
                 if chrom_depth_map.get(reference_pos, 0) < min_depth:
                     return output
-            elif base == '+':
+            elif base == "+":
                 # Have to -= 1 to get the reference position before the insertion
                 #  As we add one each time, we have to subtract one each time
                 #  Only issue is the slowdown now that we've already checked the spot
@@ -346,18 +369,27 @@ def handle_indel(vcf_header: pysam.VariantHeader, record: pysam.VariantRecord, m
                     return output
             reference_pos += 1
 
-        r = make_simple_record(vcf_header, record, record.pos, record.ref, record.alts[best_vaf_idx], [ max_vaf ])
+        r = make_simple_record(
+            vcf_header,
+            record,
+            record.pos,
+            record.ref,
+            record.alts[best_vaf_idx],
+            [max_vaf],
+        )
 
         # Have to add in the Genotype for bcftools 1.20 to apply the variant
         #  So as were only filtering to 1 indel genotype use that
         #  SNPS end up slightly different to account for iupac codes
-        r.samples[0]['GT'] = (1,)
+        r.samples[0]["GT"] = (1,)
 
         output.append((r, {}))
     return output
 
 
-def get_base_code(base_frequencies: dict, consensus_ambiguity_threshold: float) -> Tuple[str, Tuple]:
+def get_base_code(
+    base_frequencies: dict, consensus_ambiguity_threshold: float
+) -> Tuple[str, Tuple]:
     """Determine which base(s) are above the 1 - consensus ambiguity threshold and return single IUPAC code
 
     Params
@@ -372,52 +404,101 @@ def get_base_code(base_frequencies: dict, consensus_ambiguity_threshold: float) 
     # Find bases with frequencies above consensus ambiguity threshold
     threshold = 1 - consensus_ambiguity_threshold
     significant_bases = tuple(
-        base for base in ("A", "C", "G", "T")
+        base
+        for base in ("A", "C", "G", "T")
         if base_frequencies.get(base, 0.0) >= threshold
     )
 
     # Look up the Consensus or IUPAC code for the set of significant bases
-    return iupac_map.get(frozenset(significant_bases), 'N'), significant_bases
+    return iupac_map.get(frozenset(significant_bases), "N"), significant_bases
 
 
 def init_parser() -> argparse.ArgumentParser:
     """Init Parser and parse CL args"""
-    description = 'Process an output freebayes .vcf file to create summary VCF and TSV files'
+    description = (
+        "Process an output freebayes .vcf file to create summary VCF and TSV files"
+    )
     parser = argparse.ArgumentParser(description=description)
 
-    parser.add_argument('-v', '--variants-output', required=True,
-            help="The output file name for variants passing filters keeping all information and just adding the VAF calculations (VCF)")
+    parser.add_argument(
+        "-v",
+        "--variants-output",
+        required=True,
+        help="The output file name for variants passing filters keeping all information and just adding the VAF calculations (VCF)",
+    )
 
-    parser.add_argument('-c', '--consensus-sites-output', required=True,
-            help="The output file name for split MNP variants and IUPAC variants that will be applied to generate the consensus sequence (VCF)")
+    parser.add_argument(
+        "-c",
+        "--consensus-sites-output",
+        required=True,
+        help="The output file name for split MNP variants and IUPAC variants that will be applied to generate the consensus sequence (VCF)",
+    )
 
-    parser.add_argument('-t', '--tsv-sites-output', required=True,
-            help="The output file name for consensus variants ormatted as a TSV file for later reporting")
+    parser.add_argument(
+        "-t",
+        "--tsv-sites-output",
+        required=True,
+        help="The output file name for consensus variants ormatted as a TSV file for later reporting",
+    )
 
-    parser.add_argument('-d', '--mark-depth', type=int, default=10,
-            help="Minimum depth to mark a variant as low depth. Depth filtering should be done with the Freebayes argument")
+    parser.add_argument(
+        "-d",
+        "--mark-depth",
+        type=int,
+        default=10,
+        help="Minimum depth to mark a variant as low depth. Depth filtering should be done with the Freebayes argument",
+    )
 
-    parser.add_argument('-l', '--lower-ambiguity-frequency', type=float, default=0.25,
-            help="Variants with frequency less than or equal to -l will be discarded entirely")
+    parser.add_argument(
+        "-l",
+        "--lower-ambiguity-frequency",
+        type=float,
+        default=0.25,
+        help="Variants with frequency less than or equal to -l will be discarded entirely",
+    )
 
-    parser.add_argument('-u', '--upper-ambiguity-frequency', type=float, default=0.75,
-            help="Substitution variants with frequency less than or equal to -u will be encoded with IUPAC ambiguity codes based on underlying variation")
+    parser.add_argument(
+        "-u",
+        "--upper-ambiguity-frequency",
+        type=float,
+        default=0.75,
+        help="Substitution variants with frequency less than or equal to -u will be encoded with IUPAC ambiguity codes based on underlying variation",
+    )
 
-    parser.add_argument('-m', '--minimum-indel-threshold', type=float, default=0.60,
-            help="Indel variants with frequency less than or equal to the -m threshold will be skipped")
+    parser.add_argument(
+        "-m",
+        "--minimum-indel-threshold",
+        type=float,
+        default=0.60,
+        help="Indel variants with frequency less than or equal to the -m threshold will be skipped",
+    )
 
-    parser.add_argument('-q', '--min-quality', type=int, default=0,
-            help="Minimum quality that variants must be above to call")
+    parser.add_argument(
+        "-q",
+        "--min-quality",
+        type=int,
+        default=0,
+        help="Minimum quality that variants must be above to call",
+    )
 
-    parser.add_argument('-n', '--no-frameshifts', action="store_true",
-            help="Skip indel mutations that are not divisible by 3")
+    parser.add_argument(
+        "-n",
+        "--no-frameshifts",
+        action="store_true",
+        help="Skip indel mutations that are not divisible by 3",
+    )
 
-    parser.add_argument('-J', '--ignore-deletions', action='store_true', default=False,
-            help="If set, positional depth counts will ignore reads with reference deletions")
+    parser.add_argument(
+        "-J",
+        "--ignore-deletions",
+        action="store_true",
+        default=False,
+        help="If set, positional depth counts will ignore reads with reference deletions",
+    )
 
-    parser.add_argument('invcf')
+    parser.add_argument("invcf")
 
-    parser.add_argument('inbam')
+    parser.add_argument("inbam")
 
     return parser
 
@@ -433,14 +514,33 @@ def main() -> None:
 
     # Open the filtered only output VCF file to write UNMODIFIED passing variants
     #  with just the addition of the calculated VAFs. Its record-level
-    out_header.info.add("VAF", number="A", type='Float', description="Variant allele fraction, called from observed reference/alt reads")
-    filtered_variants_out = pysam.VariantFile(args.variants_output, 'w', header=out_header)
+    out_header.info.add(
+        "VAF",
+        number="A",
+        type="Float",
+        description="Variant allele fraction, called from observed reference/alt reads",
+    )
+    filtered_variants_out = pysam.VariantFile(
+        args.variants_output, "w", header=out_header
+    )
 
     # Open the consensus VCF that will have split sites, add the genotypes to call IUPACs and contain minimal information for the consensus sequence generation
     #  This includes an additional 2 headers in the VCF file
-    out_header.info.add("ConsensusTag", number=1, type='String', description="The type of base included in the consensus sequence (ambiguous/consensus/indel)")
-    out_header.info.add("ConsensusBase", number=1, type='String', description="The base included in the consensus sequence (ATGC or IUPAC)")
-    consensus_variants_out = pysam.VariantFile(args.consensus_sites_output, 'w', header=out_header)
+    out_header.info.add(
+        "ConsensusTag",
+        number=1,
+        type="String",
+        description="The type of base included in the consensus sequence (ambiguous/consensus/indel)",
+    )
+    out_header.info.add(
+        "ConsensusBase",
+        number=1,
+        type="String",
+        description="The base included in the consensus sequence (ATGC or IUPAC)",
+    )
+    consensus_variants_out = pysam.VariantFile(
+        args.consensus_sites_output, "w", header=out_header
+    )
 
     # Setup list of dicts for later TSV creation and reporting
     tsv_data_list = []
@@ -469,7 +569,9 @@ def main() -> None:
         try:
             depth = int(base_record.info["DP"])
         except (KeyError, ValueError):
-            print(f"Warning: No depth information for record at {base_record.chrom}:{base_record.pos}")
+            print(
+                f"Warning: No depth information for record at {base_record.chrom}:{base_record.pos}"
+            )
             continue
         if depth < args.mark_depth:
             low_depth = True
@@ -478,8 +580,13 @@ def main() -> None:
         out_records = list()
         if has_indel:
             # indels need to be handled specially as we can't apply ambiguity codes to them
-            out_records = handle_indel(out_header, base_record, args.minimum_indel_threshold,
-                                       args.mark_depth, depth_map)
+            out_records = handle_indel(
+                out_header,
+                base_record,
+                args.minimum_indel_threshold,
+                args.mark_depth,
+                depth_map,
+            )
         else:
             out_records = handle_sub(out_header, base_record)
 
@@ -525,7 +632,9 @@ def main() -> None:
                     consensus_tag = "indel"
             # Otherwise data is between the upper and lower frequency so setup and apply IUPAC code
             else:
-                iupac_base, sig_bases = get_base_code(base_frequency_d, args.upper_ambiguity_frequency)
+                iupac_base, sig_bases = get_base_code(
+                    base_frequency_d, args.upper_ambiguity_frequency
+                )
 
                 # Set designation based on if the iupac base is actually an IUPAC or if the ambiguity is from DEL reads
                 #  If its from DEL reads we don't want to later call it an IUPAC variant
@@ -555,25 +664,26 @@ def main() -> None:
             if low_depth:
                 tsv_tag = "LOWDEPTH"
 
-
             # Output for consensus generation and reporting
             final_vcf_record.info["ConsensusTag"] = consensus_tag
             final_vcf_record.info["ConsensusBase"] = consensus_base
-            final_vcf_record.samples[0]['GT'] = genotype
+            final_vcf_record.samples[0]["GT"] = genotype
             consensus_variants_out.write(final_vcf_record)
 
             # Setting up for TSV output for later reporting
             #  Format: chrom, pos, ref, alt, qual, depth, vaf, tag
-            tsv_data_list.append([
-                final_vcf_record.chrom,
-                final_vcf_record.pos,
-                final_vcf_record.ref,
-                ','.join(final_vcf_record.alts),
-                int(final_vcf_record.qual),
-                depth,
-                vaf,
-                tsv_tag
-            ])
+            tsv_data_list.append(
+                [
+                    final_vcf_record.chrom,
+                    final_vcf_record.pos,
+                    final_vcf_record.ref,
+                    ",".join(final_vcf_record.alts),
+                    int(final_vcf_record.qual),
+                    depth,
+                    vaf,
+                    tsv_tag,
+                ]
+            )
 
             # Only 1 has to be accepted to add the full original variant to the final filtered VCF
             #  But only that 1 good variant will be in the consensus
@@ -592,11 +702,12 @@ def main() -> None:
             filtered_variants_out.write(base_record)
 
     # Write to TSV at the end
-    headers = ['chrom', 'pos', 'ref', 'alt', 'qual', 'depth', 'vaf', 'tag']
-    with open(args.tsv_sites_output, 'w') as f:
-        writer = csv.writer(f, delimiter='\t')
+    headers = ["chrom", "pos", "ref", "alt", "qual", "depth", "vaf", "tag"]
+    with open(args.tsv_sites_output, "w") as f:
+        writer = csv.writer(f, delimiter="\t")
         writer.writerow(headers)
         writer.writerows(tsv_data_list)
+
 
 if __name__ == "__main__":
     main()
