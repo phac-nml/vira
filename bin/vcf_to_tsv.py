@@ -6,7 +6,7 @@ Simple script to parse snpeff annotated VCF file to create a tsv file
 
 import argparse
 
-import vcf
+from cyvcf2 import VCF, Variant
 
 
 def init_parser() -> argparse.ArgumentParser:
@@ -41,7 +41,16 @@ def init_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def process_variants_details(var, annotated: bool, variants_analyzed=[]) -> dict:
+def _format_qual(qual):
+    """Format QUAL to remove any trailing 0s or give string 'None' if nothing"""
+    if qual is not None and float(qual).is_integer():
+        return str(int(qual))
+    return str(qual)
+
+
+def process_variants_details(
+    var: Variant, annotated: bool, variants_analyzed=[]
+) -> dict:
     """
     Purpose
     -------
@@ -50,7 +59,7 @@ def process_variants_details(var, annotated: bool, variants_analyzed=[]) -> dict
 
     Parameters
     ----------
-        var (vcf record): Variant record from vcf library
+        var (cyvcf2.Variant): Variant record from cyvcf2
         annotated (bool): True if the data was annotated with SnpEff
         variants_analyzed (list): Keep track of the variants analyzed to not repeat the same ones
 
@@ -59,25 +68,25 @@ def process_variants_details(var, annotated: bool, variants_analyzed=[]) -> dict
         dict of parsed variant
     """
     # Check if seen before - if not add it to list and continue on
-    variant_str = f"{var.CHROM}:{var.REF}{var.POS}{var.ALT[0]}"  # Only first alt allele, shouldn't have more than one with the process currently
+    # Only first alt allele, shouldn't have more than one with the process currently
+    #  cyvcf2 gives an empty ALT list for '.'
+    alt = str(var.ALT[0]) if var.ALT else "None"
+    variant_str = f"{var.CHROM}:{var.REF}{var.POS}{alt}"
     if variant_str in variants_analyzed:
         return {}
     variants_analyzed.append(variant_str)
 
-    # Since outputs of Illumina and Nanopore are different for now, extract depth and allele frequency
-    #   from either INFO or SAMPLE. Future implementations will probably modify the VCF processing to be the same.
-    vcf_sample_field = var.samples[0].data
-
-    depth = getattr(vcf_sample_field, "DP", None)
+    # Nanopore (Clair3) stores DP/AF per sample in FORMAT, Illumina stores DP/VAF in INFO,
+    depth = var.format("DP")[0][0] if "DP" in var.FORMAT else None
     if depth is None:
-        depth = var.INFO.get("DP", "")
+        depth = var.INFO.get("DP", None)
 
-    af = getattr(vcf_sample_field, "AF", None)
+    af = var.format("AF")[0][0] if "AF" in var.FORMAT else None
     if af is None:
-        af = var.INFO.get("VAF", "")
+        af = var.INFO.get("VAF", None)
 
-    depth = int(depth) if depth else ""
-    vaf = round(af[0], 4) if af else ""
+    depth = int(depth) if depth is not None else ""
+    vaf = round(float(af), 4) if af is not None else ""
 
     # Non-annotated we just need the info in TSV format
     if not annotated:
@@ -85,16 +94,15 @@ def process_variants_details(var, annotated: bool, variants_analyzed=[]) -> dict
             "Chrom": str(var.CHROM),
             "Pos": int(var.POS),
             "Ref": str(var.REF),
-            "Alt": str(var.ALT[0]),
-            "Qual": str(var.QUAL),
+            "Alt": alt,
+            "Qual": _format_qual(var.QUAL),
             "Depth": depth,
             "Alt Allele Fraction": vaf,
         }
         return out
 
-    # VCF ANN is formatted as a "," list to start so if we find it, we take the first entry and split on |
-    #  Also want to make sure that we don't have duplicates by checking if our variant str has been seen already
-    var_ann = var.INFO.get("ANN", "")
+    # VCF ANN is formatted as a raw string with ","s so if exists have to split on "," and then on "|"
+    var_ann = var.INFO.get("ANN")
     if not var_ann:
         out = {
             "Chrom": str(var.CHROM),
@@ -102,13 +110,13 @@ def process_variants_details(var, annotated: bool, variants_analyzed=[]) -> dict
             "Variant": "",
             "Consequence": "",
             "Ref": str(var.REF),
-            "Alt": str(var.ALT[0]),
-            "Qual": str(var.QUAL),
+            "Alt": alt,
+            "Qual": _format_qual(var.QUAL),
             "Depth": depth,
             "Alt Allele Fraction": vaf,
         }
         return out
-    ann_list = var_ann[0].split("|")
+    ann_list = var_ann.split(",")[0].split("|")
 
     # Create output detail dict based on VCFannotation format position
     #  https://pcingola.github.io/SnpEff/adds/VCFannotationformat_v1.0.pdf
@@ -125,8 +133,8 @@ def process_variants_details(var, annotated: bool, variants_analyzed=[]) -> dict
         "Variant": pro_var,
         "Consequence": consequence,
         "Ref": str(var.REF),
-        "Alt": str(var.ALT[0]),
-        "Qual": str(var.QUAL),
+        "Alt": alt,
+        "Qual": _format_qual(var.QUAL),
         "Depth": depth,
         "Alt Allele Fraction": vaf,
     }
@@ -161,17 +169,13 @@ def main() -> None:
     args = parser.parse_args()
 
     # Load in VCF and parse
-    vcf_reader = vcf.Reader(filename=args.vcf)
+    vcf_reader = VCF(args.vcf)
     variants = []
-
-    # To fix out of range issue from pyvcf on empty files
-    try:
-        for var in vcf_reader:
-            var_dict = process_variants_details(var, args.annotated)
-            if var_dict != {}:
-                variants.append(var_dict)
-    except IndexError:
-        pass
+    for var in vcf_reader:
+        var_dict = process_variants_details(var, args.annotated)
+        if var_dict != {}:
+            variants.append(var_dict)
+    vcf_reader.close()
 
     # Write outfile
     outfile = f"{args.sample}.vcf.tsv"

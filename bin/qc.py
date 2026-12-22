@@ -10,8 +10,8 @@ from collections import defaultdict
 from typing import Optional, Tuple
 
 import pandas as pd
-import vcf
 from Bio import SeqIO, SeqRecord
+from cyvcf2 import VCF, Variant
 
 # Global REGEXES
 NEXTCLADE_STOP_PATTERN = re.compile(":\\*")
@@ -178,7 +178,10 @@ def parse_consensus(fasta: SeqRecord) -> Tuple[int, float]:
     """
     n_pos = [i for i, base in enumerate(fasta.seq.lower()) if base == "n"]
     count_n = len(n_pos)
-    completeness = 1 - (count_n / len(fasta.seq))
+    if len(fasta.seq) == 0:
+        completeness = 0.0
+    else:
+        completeness = 1 - (count_n / len(fasta.seq))
     completeness = round(completeness, 4)
     return count_n, completeness
 
@@ -188,7 +191,7 @@ def _create_variantpos_dict(var: str, var_range: range) -> dict:
 
     Params:
     -------
-        var (str): Variant
+        var (str): Variant string formatted as 'RefPosAlt'
         var_range (range): Genomic range the variant spans
 
     Returns:
@@ -198,170 +201,174 @@ def _create_variantpos_dict(var: str, var_range: range) -> dict:
     return {"variant": var, "range": var_range}
 
 
-def parse_vcf(vcf_file: str, chrom: str) -> Tuple[str, list, str, dict]:
-    """Parse input VCF file to find variants and their locations
+def _has_frameshift_annotation(record: Variant) -> bool:
+    """Return whether a vcf record contains a frameshift ANN consequence."""
+    annotations = record.INFO.get("ANN")
+    if not annotations:
+        return False
 
-    Params:
-    -------
-        vcf_file (str): Path to input gzipped vcf file
-        chrom (str): Name of chrom to select variants from
+    if isinstance(annotations, str):
+        annotations = annotations.split(",")
+
+    for annotation in annotations:
+        fields = str(annotation).split("|")
+        if len(fields) > 1 and "frameshift" in fields[1].lower():
+            return True
+    return False
+
+
+def _new_variant_summary() -> dict:
+    """Create an default empty per-chrom variant summary dict to populate
 
     Returns:
     --------
-        tuple: Elements parsed from the vcf file for tracking
-            str: All parsed variants to report formatted as 'RefPosAlt'
-            list: Containing variant-range dicts
-            str: Potential frameshift variants (%3==0 check and snpeff ann check)
-            dict: Tracking the different variant counts
-                {'total_variants': int, 'num_snps': int, 'num_deletions': int, 'num_deletion_sites': int, 'num_insertions': int, 'num_insertion_sites': int}
+        dict: With previous summary keys
+            variants (list[str]): Parsed variants formatted as 'RefPosAlt'
+            variant_positions (list[dict]): Variant-range dicts
+            frameshift_variants (list[str]): Potential frameshift variants
+            counts (dict): Variant type counts
     """
-    # Base outputs and counts
-    variants = []
-    variant_positions = []
-    frameshift_variants = []
-    var_count_dict = {
-        "total_variants": 0,
-        "num_snps": 0,
-        "num_iupacs": 0,
-        "num_deletions": 0,
-        "num_deletion_sites": 0,
-        "num_insertions": 0,
-        "num_insertion_sites": 0,
+    return {
+        "variants": [],
+        "variant_positions": [],
+        "frameshift_variants": [],
+        "counts": {
+            "total_variants": 0,
+            "num_snps": 0,
+            "num_iupacs": 0,
+            "num_deletions": 0,
+            "num_deletion_sites": 0,
+            "num_insertions": 0,
+            "num_insertion_sites": 0,
+        },
     }
 
-    # Open and handle file
-    with open(vcf_file, "rb") as handle:
-        reader = vcf.Reader(handle)
-        for record in reader:
-            # Only wanted chrom allowed
-            if record.CHROM != chrom:
-                continue
 
-            # Base information
-            ref_len = len(record.REF)
-            alt_len = len(record.ALT[0])
-            alt_str = str(record.ALT[0])
-            iupac = False
-            if ("ConsensusTag" in record.INFO) and (
-                record.INFO["ConsensusTag"] == "ambiguous"
-            ):
-                iupac = True
-                alt_str = record.INFO["ConsensusBase"]
+def _new_minor_variant_summary() -> dict:
+    """Create a default empty per-chrom minor variant summary dict"""
+    return {"minor_snps": 0, "minor_indels": 0}
 
-            # Multiple alleles should be removed by now by all methods. Exit if not for bugfixing
-            #  IUPAC do contain multiple though so that is the only exception here
-            if len(record.ALT) > 1:
-                if not iupac:
-                    raise ValueError(
-                        f"Multiple alleles should have been resolved previously. Check intermediate VCFs at position: {record.POS}"
-                    )
-            # Odd issue previously - skip over Ns in vcf
-            if str(record.ALT[0]).upper() == "N":
-                continue
-            # Other odd issue, skip positions where alt is None
-            if record.ALT[0] is None:
-                continue
 
-            # Create string of variant and add to list of variants along with getting the lengths of the REF and ALT
-            variant = f"{record.REF}{record.POS}{alt_str}"
+def parse_vcf(vcf_file: str) -> dict:
+    """Parse input VCF file once to find variants and their locations for every chrom
 
-            # Type of mutation leads to different spots affected and tracking
-            if variant not in variants:
-                # Deletions
-                if ref_len > alt_len:
-                    # For dels, POS is the kept genomic position so +1 to start to get the deleted positions
-                    # The range works as a 9bp deletion would be length of 10 in vcf record
-                    del_range = range(record.POS + 1, record.POS + ref_len)
-                    if len(del_range) % 3 != 0:
-                        # If we have annotations check those as well
-                        var_ann = record.INFO.get("ANN", "")
-                        if var_ann:
-                            ann_list = var_ann[0].split("|")
-                            consequence = str(ann_list[1]).lower()
-                            if "frameshift" in consequence:
-                                frameshift_variants.append(variant)
-                        else:
-                            frameshift_variants.append(variant)
-                    variants.append(variant)
-                    variant_positions.append(
-                        _create_variantpos_dict(variant, del_range)
-                    )
-                    var_count_dict["num_deletions"] += len(del_range)
-                    var_count_dict["num_deletion_sites"] += 1
+    Params:
+    -------
+        vcf_file (str): Path to input vcf file (plain or bgzipped)
 
-                # Insertions
-                elif ref_len < alt_len:
-                    # Again, the alt will include 1 reference position so minus 1
-                    if (alt_len - 1) % 3 != 0:
-                        # If we have annotations check those as well
-                        var_ann = record.INFO.get("ANN", "")
-                        if var_ann:
-                            ann_list = var_ann[0].split("|")
-                            consequence = str(ann_list[1]).lower()
-                            if "frameshift" in consequence:
-                                frameshift_variants.append(variant)
-                        else:
-                            frameshift_variants.append(variant)
+    Returns:
+    --------
+        dict[str, dict]: Per-chrom final_summaries (see _new_variant_summary) with
+            counts['total_variants'] set. Chroms without variants are absent.
+    """
+    # Use defaultdict to automatically create new final_summaries for new ids/chroms
+    final_summaries = defaultdict(_new_variant_summary)
+    seen_variants = defaultdict(set)
+
+    # Using cyvcf2 now over PyVCF for VCF parsing
+    reader = VCF(vcf_file)
+    for record in reader:
+        alt_alleles = record.ALT or []
+        if not alt_alleles or alt_alleles[0] is None:
+            continue
+        # Skip over N alts in vcf if they exist as well
+        if str(alt_alleles[0]).upper() == "N":
+            continue
+
+        # Base information
+        ref_len = len(record.REF)
+        alt_len = len(alt_alleles[0])
+        alt_str = str(alt_alleles[0])
+
+        consensus_tag = record.INFO.get("ConsensusTag")
+        iupac = consensus_tag == "ambiguous"
+        if iupac:
+            alt_str = record.INFO.get("ConsensusBase") or alt_str
+
+        # Multiple alleles should be removed by now by all methods. Exit if not for bugfixing
+        #  IUPAC do contain multiple though so that is the only exception here
+        if len(alt_alleles) > 1 and not iupac:
+            raise ValueError(
+                f"Multiple alleles should have been resolved previously. Check intermediate VCFs at position: {record.POS}"
+            )
+
+        # Create string of variant and add to list of variants along with getting the lengths of the REF and ALT
+        variant = f"{record.REF}{record.POS}{alt_str}"
+
+        summary = final_summaries[record.CHROM]
+        seen = seen_variants[record.CHROM]
+        variants = summary["variants"]
+        variant_positions = summary["variant_positions"]
+        frameshift_variants = summary["frameshift_variants"]
+        var_count_dict = summary["counts"]
+
+        # Type of mutation leads to different spots affected and tracking
+        if variant not in seen:
+            seen.add(variant)
+            # Deletions
+            if ref_len > alt_len:
+                # For dels, POS is the kept genomic position so +1 to start to get the deleted positions
+                # The range works as a 9bp deletion would be length 10 in vcf record
+                del_range = range(record.POS + 1, record.POS + ref_len)
+                if len(del_range) % 3 != 0 and (_has_frameshift_annotation(record)):
+                    frameshift_variants.append(variant)
+                variants.append(variant)
+                variant_positions.append(_create_variantpos_dict(variant, del_range))
+                var_count_dict["num_deletions"] += len(del_range)
+                var_count_dict["num_deletion_sites"] += 1
+
+            # Insertions
+            elif ref_len < alt_len:
+                # Ins we need to check the ins length based on the alt the reference lengths
+                ins_len = alt_len - ref_len
+                if ins_len % 3 != 0 and (_has_frameshift_annotation(record)):
+                    frameshift_variants.append(variant)
+                variants.append(variant)
+                # The insertion range is just the position of the insertion itself as
+                # there are no additional reference bases involved
+                variant_positions.append(
+                    _create_variantpos_dict(variant, range(record.POS, record.POS + 1))
+                )
+                var_count_dict["num_insertions"] += ins_len
+                var_count_dict["num_insertion_sites"] += 1
+
+            # Multiple SNPs together
+            #  Note: Should have been resolved previously
+            elif (ref_len > 1) and (ref_len == alt_len):
+                mult_snp_range = range(record.POS, record.POS + len(record.REF))
+                for i, ref_base in enumerate(record.REF):
+                    # Include only snps incase the variant is like ref=ATG alt=TTC where the T isn't a SNP
+                    if ref_base == alt_str[i]:
+                        continue
+                    variant = f"{ref_base}{mult_snp_range[i]}{alt_str[i]}"
+                    seen.add(variant)
                     variants.append(variant)
                     variant_positions.append(
                         _create_variantpos_dict(
-                            variant, range(record.POS, record.POS + 1)
+                            variant, range(mult_snp_range[i], mult_snp_range[i] + 1)
                         )
                     )
-                    var_count_dict["num_insertions"] += (
-                        alt_len - 1
-                    )  # -1 for the included ref base
-                    var_count_dict["num_insertion_sites"] += 1
-
-                # Multiple SNPs together
-                #  Note: Should have been resolved previously
-                elif (ref_len > 1) and (ref_len == alt_len):
-                    mult_snp_range = range(record.POS, record.POS + len(record.REF))
-                    for i, ref_base in enumerate(record.REF):
-                        # Include only snps incase the variant is like ref=ATG alt=TTC where the T isn't a SNP
-                        if ref_base == alt_str[i]:
-                            pass
-                        variant = f"{ref_base}{mult_snp_range[i]}{alt_str[i]}"
-                        variants.append(variant)
-                        variant_positions.append(
-                            _create_variantpos_dict(
-                                variant, range(mult_snp_range[i], mult_snp_range[i] + 1)
-                            )
-                        )
-                        var_count_dict["num_snps"] += 1
+                    var_count_dict["num_snps"] += 1
+            else:
+                variants.append(variant)
+                variant_positions.append(
+                    _create_variantpos_dict(variant, range(record.POS, record.POS + 1))
+                )
+                if iupac:
+                    var_count_dict["num_iupacs"] += 1
                 else:
-                    variants.append(variant)
-                    variant_positions.append(
-                        _create_variantpos_dict(
-                            variant, range(record.POS, record.POS + 1)
-                        )
-                    )
-                    if iupac:
-                        var_count_dict["num_iupacs"] += 1
-                    else:
-                        var_count_dict["num_snps"] += 1
+                    var_count_dict["num_snps"] += 1
 
-    # Final Summary and Return
-    if frameshift_variants:
-        frameshift_variants = ";".join(frameshift_variants)
-    else:
-        frameshift_variants = "none"
-    if variants:
-        var_count_dict["total_variants"] = len(variants)
-        return (
-            ";".join(variants),
-            variant_positions,
-            frameshift_variants,
-            var_count_dict,
-        )
-    return "none", variant_positions, frameshift_variants, var_count_dict
+    reader.close()
+
+    for summary in final_summaries.values():
+        summary["counts"]["total_variants"] = len(summary["variants"])
+    return dict(final_summaries)
 
 
 def range_contains(r1: range, r2: range) -> bool:
-    """Returns True if range1 fully contains range2"""
-    x1, x2 = r1.start, r1.stop
-    y1, y2 = r2.start, r2.stop
-    return x1 <= y2 and y1 <= x2
+    """Returns True if range1 partially contains range2"""
+    return max(r1.start, r2.start) < min(r1.stop, r2.stop)
 
 
 def check_primers(bed: str, variant_locations: list, chrom: str) -> str:
@@ -392,16 +399,15 @@ def check_primers(bed: str, variant_locations: list, chrom: str) -> str:
                 continue
 
             # Set primer values, make sure start lower than stop for range
-            start, stop, name = int(row[1]), int(row[2]), str(row[3])
+            #  Also BED files use zero-based half-open intervals so need to adjust start and stop
+            start, stop, name = int(row[1]) + 1, int(row[2]) + 1, str(row[3])
             if start > stop:
                 start, stop = stop, start
-            location = range(
-                start, stop + 1
-            )  # Plus one to make sure that we get mutations in the final location of the range
+            primer_loc = range(start, stop)
 
             # Check if the location range overlaps with any variant ranges
             for var_dict in variant_locations:
-                if range_contains(location, var_dict["range"]):
+                if range_contains(primer_loc, var_dict["range"]):
                     primer_mutations.append(f"{var_dict['variant']}-{name}")
 
     if primer_mutations:
@@ -435,39 +441,40 @@ def parse_metadata(metadata: str, sample: str) -> pd.DataFrame:
         return df
 
 
-def count_minor_variants(vcf_file: str, chrom: str) -> Tuple[int, int]:
-    """Small function to count passing SNPs and indels in the minor VCF file.
+def count_minor_variants(vcf_file: str) -> dict:
+    """Count passing SNPs and indels per chrom in the minor VCF file in a single pass
 
     Params:
     -------
         vcf_file (str): Path to the minor VCF file.
-        chrom (str): Chromosome to filter variants.
 
     Returns:
     --------
-        Tuple[int, int]: Number of passing SNPs and indels.
+        dict[str, dict]: Per-chrom {'minor_snps': int, 'minor_indels': int}.
+            Chroms without passing minor variants are absent.
     """
-    snps = 0
-    indels = 0
+    final_summaries = defaultdict(_new_minor_variant_summary)
 
-    with open(vcf_file, "rb") as handle:
-        reader = vcf.Reader(handle)
-        for record in reader:
-            if record.CHROM != chrom:
-                continue
-            if record.FILTER and "PASS" not in record.FILTER:
-                continue
-            ref_len = len(record.REF)
-            alt_len = len(record.ALT[0])
-            if ref_len == 1 and alt_len == 1:
-                snps += 1
-            elif ref_len != alt_len:
-                indels += 1
+    reader = VCF(vcf_file)
+    for record in reader:
+        if record.FILTER and "PASS" not in record.FILTER:
+            continue
 
-    return snps, indels
+        alt_alleles = record.ALT or []
+        if not alt_alleles or alt_alleles[0] is None:
+            continue
+        ref_len = len(record.REF)
+        alt_len = len(alt_alleles[0])
+
+        if ref_len == 1 and alt_len == 1:
+            final_summaries[record.CHROM]["minor_snps"] += 1
+        elif ref_len != alt_len:
+            final_summaries[record.CHROM]["minor_indels"] += 1
+    reader.close()
+    return dict(final_summaries)
 
 
-def get_nextclade_vals(nextclade_csv: str) -> Tuple[str, str, str, int]:
+def get_nextclade_vals(nextclade_csv: str) -> dict:
     """Parse sample nextclade CSV file to find information on potential issue sites
 
     Parameters:
@@ -476,31 +483,54 @@ def get_nextclade_vals(nextclade_csv: str) -> Tuple[str, str, str, int]:
 
     Returns:
     --------
-        Tuple[str, str, str, int] : frameshifts, stop codons, mutated stop codons, frameshift count
+        dict: Dictionary containing frameshifts, stop codons, mutated stop codons, frameshift count with chroms as keys
     """
     # Nextclade CDS Checks
-    ## To look back at for segmented viruses since it now just uses the second line
-    with open(nextclade_csv) as handle:
+    with open(nextclade_csv, mode="r", newline="", encoding="utf-8") as handle:
         reader = csv.DictReader(handle, delimiter=";")
-        d = next(reader, None)
+        rows = list(reader)
 
-    if d:
-        aa_mutations = d["aaSubstitutions"]
-        frameshifts = d["qc.frameShifts.frameShifts"]
-        stop_codons = d["qc.stopCodons.stopCodons"]
-        # Failing samples or unmatched samples have the column but as an empty string so need the fallback 0
-        total_fs = d["qc.frameShifts.totalFrameShifts"] or 0
-        ignored_fs = d["qc.frameShifts.totalFrameShiftsIgnored"] or 0
+    result = defaultdict(
+        lambda: dict(frameshifts="", stop_codons="", mutated_stop_codons="", fs_count=0)
+    )
+    if rows:
+        if not all(
+            col in rows[0]
+            for col in [
+                "seqName",
+                "qc.frameShifts.frameShifts",
+                "qc.stopCodons.stopCodons",
+                "aaSubstitutions",
+                "qc.frameShifts.totalFrameShifts",
+                "qc.frameShifts.totalFrameShiftsIgnored",
+            ]
+        ):
+            raise RuntimeError("Nextclade CSV is missing required columns")
+        for d in rows:
+            chrom = str(d["seqName"]).split(" ")[
+                1
+            ]  # Same as based on our consensus headers
+            frameshifts = d["qc.frameShifts.frameShifts"]
+            stop_codons = d["qc.stopCodons.stopCodons"]
 
-        mutated_stop_codons_match = re.findall(NEXTCLADE_STOP_PATTERN, aa_mutations)
-        mutated_stop_codons = "|".join(mutated_stop_codons_match)
+            aa_mutations = d["aaSubstitutions"]
+            mutated_stop_codons_match = re.findall(NEXTCLADE_STOP_PATTERN, aa_mutations)
+            mutated_stop_codons = "|".join(mutated_stop_codons_match)
 
-        # Have to set these to int as dict reader is bringing the values back as strings
-        fs_count = int(total_fs) - int(ignored_fs)
+            # Have to set these to int as dict reader is bringing the values back as strings
+            # Failing samples or unmatched samples have the column but as an empty string so need the fallback 0
+            #  Ints conversion after as the empty string would give ValueError
+            total_fs = d["qc.frameShifts.totalFrameShifts"] or 0
+            ignored_fs = d["qc.frameShifts.totalFrameShiftsIgnored"] or 0
+            fs_count = int(total_fs) - int(ignored_fs)
 
-        return frameshifts, stop_codons, mutated_stop_codons, fs_count
-    else:
-        return "", "", "", 0
+            # Add to final result
+            result[chrom]["frameshifts"] = frameshifts
+            result[chrom]["stop_codons"] = stop_codons
+            result[chrom]["mutated_stop_codons"] = mutated_stop_codons
+            result[chrom]["fs_count"] = fs_count
+
+    return result
 
 
 def parse_pangolin_csv(pango_csv: str, sample: str) -> Tuple[str, str]:
@@ -518,7 +548,7 @@ def parse_pangolin_csv(pango_csv: str, sample: str) -> Tuple[str, str]:
     df = pd.read_csv(pango_csv)
 
     # Want to filter to just the sample we are creating the CSV for
-    validate_df_columns(df, ["taxon"])
+    validate_df_columns(df, ["taxon", "lineage", "version"])
     df[["sample", "description"]] = df["taxon"].str.split(" ", n=1, expand=True)
     df = df.loc[df["sample"] == sample]
 
@@ -598,6 +628,21 @@ def main() -> None:
     depth_dict = parse_depth_bed(args.depth)
     total_reads = get_read_count(args.bam)
 
+    # Get nextclade values if provided
+    nextclade_d = {}
+    if args.nextclade_csv and not args.add_nextclade_columns:
+        raise RuntimeError(
+            "Nextclade CSV provided but add_nextclade_columns is not set"
+        )
+    elif args.nextclade_csv:
+        nextclade_d = get_nextclade_vals(args.nextclade_csv)
+
+    # Variants and minor variants are parsed once up front and summarized by chrom
+    variant_summaries = parse_vcf(args.vcf)
+    minor_variant_summaries = (
+        count_minor_variants(args.min_vcf) if args.min_vcf else None
+    )
+
     # Per chrom/segment information and final output setup
     final_out = []
     with open(args.consensus) as handle:
@@ -610,9 +655,14 @@ def main() -> None:
             num_reads = get_read_count(args.bam, chrom)
             count_n, completeness = parse_consensus(record)
 
-            # Variants
-            variants, variant_positions, frameshift_variants, var_count_dict = (
-                parse_vcf(args.vcf, chrom)
+            # Variants, get new variant summary in case the chrom had no variants
+            #  Which makes sense for like a failing segment/gene
+            chrom_variants = variant_summaries.get(chrom, _new_variant_summary())
+            variant_positions = chrom_variants["variant_positions"]
+            var_count_dict = chrom_variants["counts"]
+            variants = ";".join(chrom_variants["variants"]) or "none"
+            frameshift_variants = (
+                ";".join(chrom_variants["frameshift_variants"]) or "none"
             )
 
             # Optional primer checks, same as variants parsing multiple times for now
@@ -627,22 +677,6 @@ def main() -> None:
                     args.pcr_bed, variant_positions, chrom
                 )
 
-            # Minor variants (if provided)
-            if args.min_vcf:
-                minor_snps, minor_indels = count_minor_variants(args.min_vcf, chrom)
-
-            # Nextclade mutations (if provided)
-            nc_frameshifts, nc_nonsense, nc_mutated_stop_codons, nc_fs_count = (
-                "",
-                "",
-                "",
-                0,
-            )
-            if args.add_nextclade_columns and args.nextclade_csv:
-                nc_frameshifts, nc_nonsense, nc_mutated_stop_codons, nc_fs_count = (
-                    get_nextclade_vals(args.nextclade_csv)
-                )
-
             # Grade QC
             mean_depth = depth_dict[chrom].get("mean", 0)
             median_depth = depth_dict[chrom].get("median", 0)
@@ -650,13 +684,16 @@ def main() -> None:
                 var_count_dict["num_iupacs"] >= args.ambiguity_warning_threshold
             )
 
-            #  Using the nextclade count (if available) to take into account the full gene effect
-            if args.nextclade_csv:
-                fs_status = (frameshift_variants != "none") and (nc_fs_count > 0)
-            else:
-                fs_status = frameshift_variants != "none"
-            nonsense_status = nc_nonsense != ""
-            mutated_stop_status = nc_mutated_stop_codons != ""
+            # Frameshift status takes into account both VCF and Nextclade frameshift counts
+            #  They both need to confirm a frameshift for it to be considered present
+            fs_status = (frameshift_variants != "none") and (
+                nextclade_d.get(chrom, {}).get("fs_count", 0) > 0
+            )
+
+            nonsense_status = nextclade_d.get(chrom, {}).get("nonsense", "") != ""
+            mutated_stop_status = (
+                nextclade_d.get(chrom, {}).get("mutated_stop_codons", "") != ""
+            )
 
             qc_status = grade_qc(
                 completeness,
@@ -699,14 +736,21 @@ def main() -> None:
 
             # Conditionally add nextclade mutation data
             if args.add_nextclade_columns:
-                sample_data["nextclade_frameshifts"] = nc_frameshifts
-                sample_data["nonsense_mutations"] = nc_nonsense
-                sample_data["mutated_stop_codons"] = nc_mutated_stop_codons
+                sample_data["nextclade_frameshifts"] = nextclade_d.get(chrom, {}).get(
+                    "frameshifts", ""
+                )
+                sample_data["nonsense_mutations"] = nextclade_d.get(chrom, {}).get(
+                    "nonsense", ""
+                )
+                sample_data["mutated_stop_codons"] = nextclade_d.get(chrom, {}).get(
+                    "mutated_stop_codons", ""
+                )
 
             # Conditionally add the minor variant data
-            if args.min_vcf:
-                sample_data["minor_snps"] = minor_snps
-                sample_data["minor_indels"] = minor_indels
+            if minor_variant_summaries is not None:
+                sample_data.update(
+                    minor_variant_summaries.get(chrom, _new_minor_variant_summary())
+                )
 
             # Remaining 'busy' columns
             sample_data["variants"] = variants
