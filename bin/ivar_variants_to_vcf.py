@@ -6,17 +6,17 @@
 # - Support for empty iVar TSV files by writing a header-only VCF
 # - Added zero values for SNP, INS, DEL reporting for empty inputs
 
+import argparse
+import errno
 import os
 import sys
-import errno
-import argparse
 import warnings
 from itertools import product
 
 import numpy as np
+import pandas as pd
 from Bio import SeqIO
 from scipy.stats import fisher_exact
-import pandas as pd
 
 
 def parse_args(args=None):
@@ -174,7 +174,7 @@ class IvarVariants:
         Returns:
             vcf_filter (str): Results from each filter joined by ';'
         """
-        ivar_filter = "" if row["PASS"] == True else "ft"
+        ivar_filter = "" if row["PASS"] else "ft"
         try:
             float(row["ALT_QUAL"])
         except ValueError:
@@ -567,12 +567,16 @@ class IvarVariants:
             # Process each dictionary in the list
             for hap in valid_hap:
                 # Create a dictionary of items that meet the threshold
-                valid = all(value['AF'] > self.consensus_af for value in hap.values())
+                valid = all(value["AF"] > self.consensus_af for value in hap.values())
                 if valid:
                     valid_hap_fil.append(hap)
                 else:
                     # Create a list of dictionaries for items that do not meet the threshold
-                    separate_dicts = [{key: value} for key, value in hap.items() if value['AF'] <= self.consensus_af]
+                    separate_dicts = [
+                        {key: value}
+                        for key, value in hap.items()
+                        if value["AF"] <= self.consensus_af
+                    ]
 
                     # Extend filtered_list with separate_dicts
                     for sep in separate_dicts:
@@ -729,7 +733,18 @@ class IvarVariants:
         vcf_header = "\n".join(self.get_vcf_header())
 
         # Create column headers for the VCF table
-        column_headers = ["#CHROM", "POS", "ID", "REF", "ALT", "QUAL", "FILTER", "INFO", "FORMAT", self.filename]
+        column_headers = [
+            "#CHROM",
+            "POS",
+            "ID",
+            "REF",
+            "ALT",
+            "QUAL",
+            "FILTER",
+            "INFO",
+            "FORMAT",
+            self.filename,
+        ]
         vcf_content = vcf_header + "\n" + "\t".join(column_headers) + "\n"
 
         # Write consensus VCF file
