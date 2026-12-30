@@ -49,7 +49,7 @@ workflow WF_ILLUMINA_CONSENSUS {
     ch_primer_bed   // channel: [ file(primer.bed) ]
 
     main:
-    ch_versions = Channel.empty()
+    ch_versions = channel.empty()
 
     // ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ //
     // Read QC

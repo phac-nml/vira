@@ -10,7 +10,6 @@ Reliant on bcftools for compression and indexing.
 
 import argparse
 import gzip
-import os
 
 import pysam
 

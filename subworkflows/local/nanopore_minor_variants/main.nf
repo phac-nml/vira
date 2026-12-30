@@ -58,8 +58,8 @@ workflow WF_NANOPORE_MINOR_VARIANTS {
 
     // Remove consensus variants for readability of minor vcf
     DEDUP_VCFS(
-            ZIP_AND_INDEX_VCF.out.vcf
-                .join(ch_con_vcf, by: [0])
+        ZIP_AND_INDEX_VCF.out.vcf
+            .join(ch_con_vcf, by: [0])
     )
     ch_versions = ch_versions.mix(DEDUP_VCFS.out.versions)
 
@@ -71,13 +71,14 @@ workflow WF_NANOPORE_MINOR_VARIANTS {
     ch_versions = ch_versions.mix(FIX_VCF.out.versions)
 
     // Publish a joined VCF with passing minor and major variants
-    CAT_FULL_VCF(
-        FIX_VCF.out.vcf
-            .join(ch_con_vcf, by: [0])
-    )
+    //  The CAT_FULL_VCF creates the TBI indexes
+    // CAT_FULL_VCF(
+    //     FIX_VCF.out.vcf
+    //         .join(ch_con_vcf, by: [0])
+    // )
 
     PASS_VCF(
-        CAT_FULL_VCF.out.vcf
+        FIX_VCF.out.vcf
     )
     ch_versions = ch_versions.mix(PASS_VCF.out.versions)
 

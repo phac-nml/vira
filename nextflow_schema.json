@@ -328,6 +328,14 @@
                     "minimum": 0,
                     "description": "Minimum depth to call a position. Positions lower are masked with an N"
                 },
+                "subconsensus_threshold": {
+                    "type": "number",
+                    "description": "Minimum threshold to report subconsensus variation in sample report plot",
+                    "default": 0.15,
+                    "minimum": 0.01,
+                    "maximum": 1,
+                    "fa_icon": "far fa-plus-square"
+                },
                 "ignore_deletion_depth": {
                     "type": "boolean",
                     "description": "Ignore deletion reads in depth calculations across the pipeline"

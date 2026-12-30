@@ -19,12 +19,12 @@ workflow WF_VIRUS_COVID {
     ch_consensus        // channel: [ val(meta), path(consensus) ]
 
     main:
-    ch_versions = Channel.empty()
+    ch_versions = channel.empty()
 
     //
     // Lineage analysis with Pangolin
     //
-    ch_pangolin_report = Channel.empty()
+    ch_pangolin_report = channel.empty()
 
     if (!params.skip_pangolin) {
         if (!params.pango_database) {
@@ -32,7 +32,7 @@ workflow WF_VIRUS_COVID {
             pango_database = PANGOLIN_UPDATEDATA.out.db
             ch_versions   = ch_versions.mix(PANGOLIN_UPDATEDATA.out.versions.first())
         } else {
-            pango_database = Channel.value(file(params.pango_database, type: 'dir'))
+            pango_database = channel.value(file(params.pango_database, type: 'dir'))
         }
 
         PANGOLIN_RUN (

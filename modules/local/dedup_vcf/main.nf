@@ -22,13 +22,13 @@ process DEDUP_VCFS {
 
     script:
     """
-    real_cat=\$(readlink -f $cat_vcf)
-    real_pass=\$(readlink -f $pass_vcf)
+    # Need the pass VCF indexed
+    bcftools index -t $pass_vcf
 
-    #Need to use absolute paths in bcftools command
+    # Then command
     dedup_vcfs.py \\
-        --consensus-vcf \$real_pass \\
-        --clairSTO-vcf \$real_cat
+        --consensus-vcf $pass_vcf \\
+        --clairSTO-vcf $cat_vcf
 
     # Versions #
     cat <<-END_VERSIONS > versions.yml

@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""Rename input fastq file if barcode is found in metadata"""
+"""Output the sample name matching the input barcode in the metadata, or the original ID if not found"""
 
 import argparse
 import csv
 import re
-from pathlib import Path
 from typing import Optional
 
 BARCODE_REGEX = re.compile(r"barcode(\d+)")
@@ -22,9 +21,6 @@ def init_parser() -> argparse.ArgumentParser:
     """
     parser = argparse.ArgumentParser()
     parser.add_argument(
-        "-f", "--fastq", required=True, type=str, help="Input fastq file to rename"
-    )
-    parser.add_argument(
         "-m",
         "--metadata",
         required=True,
@@ -36,7 +32,7 @@ def init_parser() -> argparse.ArgumentParser:
         "--barcode",
         required=True,
         type=str,
-        help='Barcode number. Ex. "barcode05"',
+        help='Input sample ID containing the barcode number. Ex. "barcode05"',
     )
     return parser
 
@@ -76,16 +72,14 @@ def main() -> None:
     parser = init_parser()
     args = parser.parse_args()
 
-    # Match barcode input to tsv
+    # Default to the input ID so barcodes missing from the metadata (ex. demux bleed-through)
+    #  still continue through the pipeline under their barcode name
+    sample = args.barcode
     barcode_match = re.search(BARCODE_REGEX, args.barcode)
     if barcode_match:
-        barcode = str(barcode_match.group(1))
-        sample = match_sample_barcode(barcode, args.metadata)
+        sample = match_sample_barcode(barcode_match.group(1), args.metadata) or sample
 
-        if sample:
-            fastq = Path(args.fastq)
-            fastq.rename(f"{sample}.fastq")
-            print(sample)
+    print(sample)
 
 
 if __name__ == "__main__":

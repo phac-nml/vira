@@ -2,7 +2,7 @@
     Custom Utility Modules
         Modules focusing on quick single commands to make intermediate files including:
             * GET_REF_STATS     - Creates intermediate files from the reference
-            * RENAME_FASTQ      - Renames barcodeXX fastqs to their sample name
+            * REMAP_SAMPLE_ID    - Gets the sample name for barcodeXX inputs from the metadata
             * SPLIT_BED_BY_POOL - Splits amplicon bed based on the primer pool
             * CREATE_TILING_BED - Creates bed file of the overall tiling region
             * GUNZIP_FASTA      - Decompresses the reference FASTA file
@@ -47,7 +47,7 @@ process GET_REF_STATS {
     END_VERSIONS
     """
 }
-process RENAME_FASTQ {
+process REMAP_SAMPLE_ID {
     label 'process_single'
     tag "$meta.id"
 
@@ -57,19 +57,18 @@ process RENAME_FASTQ {
         'biocontainers/python:3.10.2' }"
 
     input:
-    tuple val(meta), path(fastq)
+    val meta
     path metadata
 
     output:
-    path "*.fastq", includeInputs: true, emit: fastq
+    tuple val(meta), env('SAMPLE_ID'), emit: sample_id
     path "versions.yml", emit: versions
 
     script:
     """
-    rename_fastq.py \\
-        --fastq $fastq \\
+    SAMPLE_ID=\$(rename_fastq.py \\
         --metadata $metadata \\
-        --barcode $meta.id
+        --barcode $meta.id)
 
     # Versions #
     cat <<-END_VERSIONS > versions.yml
@@ -80,7 +79,7 @@ process RENAME_FASTQ {
 
     stub:
     """
-    touch ${meta.id}.fastq
+    SAMPLE_ID=${meta.id}
 
     # Versions #
     cat <<-END_VERSIONS > versions.yml

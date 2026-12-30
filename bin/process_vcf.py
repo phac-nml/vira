@@ -91,11 +91,7 @@ def create_depth_map(bam: str, ignore_del=False) -> dict:
 
         # 0 is good return code, -15 is like closing streaming or something
         if process.returncode not in [0, -15]:
-            stderr_output = process.stderr.read().split(
-                "\n"
-            )[
-                0
-            ]  # One line to make reading it easier, can get more rerunning command locally
+            stderr_output = process.stderr.read().split("\n")[0]
             raise RuntimeError(
                 f"Samtools subcommand exited with code {process.returncode}: {stderr_output}"
             )

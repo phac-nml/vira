@@ -18,13 +18,14 @@ process CAT_VCF {
 
     script:
     """
-    real_snv=\$(readlink -f $snv_vcf)
-    real_indel=\$(readlink -f $indel_vcf)
+    # Create the index
+    for vcf in $snv_vcf $indel_vcf; do
+        bcftools index -t \$vcf
+    done
 
-    # Need to use absolute paths in bcftools command because links were causing errors.
     bcftools concat \\
         -a -o ${meta.id}-cat.vcf \\
-        \$real_snv \$real_indel
+        $snv_vcf $indel_vcf
 
     # Versions #
     cat <<-END_VERSIONS > versions.yml

@@ -60,6 +60,12 @@ workflow PIPELINE_INITIALISATION {
             System.exit(1)
     }
 
+    // Minor Variants with Illumina (not currently supported)
+    if (params.minor_variants && params.platform == 'illumina') {
+        log.error("Minor variants analysis with Illumina data is not currently supported.")
+        System.exit(1)
+    }
+
     //
     // Summarize and Validate Params
     //

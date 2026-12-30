@@ -16,7 +16,7 @@ nextflow_workflow {
             }
             workflow {
                 """
-                input[0] = Channel.of([ [id: 'sample2'], file("${projectDir}/test_data/nextclade/PP_0078B9G.1.fa") ])
+                input[0] = channel.of([ [id: 'sample2'], file("${projectDir}/test_data/nextclade/PP_0078B9G.1.fa") ])
                 input[1] = true
                 """
             }

@@ -55,7 +55,8 @@ process CLAIRSTO_VARIANTS {
 
     stub:
     """
-    touch ${meta.id}.vcf
+    mkdir -p ${meta.id}-clairSTO-out
+    touch ${meta.id}-clairSTO-out/{snv,indel}.vcf.gz{,.tbi}
 
     # Versions #
     cat <<-END_VERSIONS > versions.yml
