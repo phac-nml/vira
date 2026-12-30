@@ -9,7 +9,7 @@ include { fastaHeaderId             } from '../subworkflows/local/utils_nfcore_v
 // Utils / Custom checks / Primer Validate
 include { GUNZIP_FASTA              } from '../modules/local/custom/utils'
 include { GET_REF_STATS             } from '../modules/local/custom/utils.nf'
-include { RENAME_FASTQ              } from '../modules/local/custom/utils.nf'
+include { REMAP_SAMPLE_ID              } from '../modules/local/custom/utils.nf'
 include { PRIMALBEDTOOLS_VALIDATE   } from '../modules/local/primalbedtools/validate/main.nf'
 include { PRIMALBEDTOOLS_AMPLICON   } from '../modules/local/primalbedtools/amplicon/main.nf'
 include { TRACK_FILTERED_SAMPLES as TRACK_INITIAL_FILTERED_SAMPLES } from '../modules/local/custom/filtering.nf'
@@ -52,17 +52,21 @@ workflow VIRA {
     // Tool version tracking
     ch_versions = channel.empty()
 
-    // Rename if given metadata and not using input param, separate out fastqs with little data
+    // Rename if given metadata and not using input param
+    //  Both passing and empty inputs are renamed here so that all later tracking uses the final sample name
     if ( params.platform == 'nanopore' && (ch_metadata && !params.input) ) {
-        RENAME_FASTQ(
-            ch_fastqs,
+        REMAP_SAMPLE_ID(
+            ch_fastqs.mix(ch_empty_fastqs).map{ meta, _fastq -> meta },
             ch_metadata
         )
-        ch_versions = ch_versions.mix(RENAME_FASTQ.out.versions)
-        // Remap the id based on the new name
-        RENAME_FASTQ.out.fastq
-            .map{ fastq -> [ [id: fastq.baseName.replaceAll(~/\.fastq.*$/, '')], file(fastq) ] }
-            .set{ ch_fastqs }
+        ch_versions = ch_versions.mix(REMAP_SAMPLE_ID.out.versions)
+        // Remap the id to the matched sample name, keeping the original input (barcode dir or fastq/fastq.gz)
+        ch_fastqs = ch_fastqs
+            .join(REMAP_SAMPLE_ID.out.sample_id)
+            .map{ meta, fastq, sample_id -> [ meta + [id: sample_id], fastq ] }
+        ch_empty_fastqs = ch_empty_fastqs
+            .join(REMAP_SAMPLE_ID.out.sample_id)
+            .map{ meta, fastq, sample_id -> [ meta + [id: sample_id], fastq ] }
     }
 
     // ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ //
@@ -154,7 +158,7 @@ workflow VIRA {
     ch_min_vcf = channel.empty()
     // Only Nanopore for now
     if ( params.minor_variants && params.platform == 'nanopore') {
-        ch_clairsto_model = Channel.value(params.clairsto_model)
+        ch_clairsto_model = channel.value(params.clairsto_model)
 
         WF_NANOPORE_MINOR_VARIANTS(
             ch_bam,
@@ -265,13 +269,11 @@ workflow VIRA {
         ch_filter_tracking = channel.empty()
         TRACK_INITIAL_FILTERED_SAMPLES(
             ch_empty_fastqs,
-            ch_metadata,
             "TOO FEW INPUT READS"
         )
         ch_filter_tracking = ch_filter_tracking.mix(TRACK_INITIAL_FILTERED_SAMPLES.out.csv)
         TRACK_SIZE_FILTERED_SAMPLES(
             ch_filtered_fastqs_empty,
-            ch_metadata,
             "TOO FEW SIZE SELECTED READS"
         )
         ch_filter_tracking = ch_filter_tracking.mix(TRACK_SIZE_FILTERED_SAMPLES.out.csv)

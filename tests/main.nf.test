@@ -4,7 +4,7 @@ nextflow_pipeline {
     name "Full Pipeline NF-Tests for VIRA"
     script "main.nf"
 
-    //--- Test 1 ----------------------------------------------------------------------------
+    //--- Test Start ----------------------------------------------------------------------------
     test("Missing data input") {
         tag "fail"
 
@@ -25,7 +25,7 @@ nextflow_pipeline {
         }
     }
 
-    //--- Test 2 ----------------------------------------------------------------------------
+    //--- Test Start ----------------------------------------------------------------------------
     test("Both data inputs") {
         tag "fail"
 
@@ -47,7 +47,7 @@ nextflow_pipeline {
         }
     }
 
-    //--- Test 3 ----------------------------------------------------------------------------
+    //--- Test Start ----------------------------------------------------------------------------
     test("Missing Reference") {
         tag "fail"
 
@@ -67,7 +67,7 @@ nextflow_pipeline {
         }
     }
 
-    //--- Test 4 ----------------------------------------------------------------------------
+    //--- Test Start ----------------------------------------------------------------------------
     test("Invalid Clair3 Model") {
         tag "fail"
 
@@ -89,7 +89,7 @@ nextflow_pipeline {
         }
     }
 
-    //--- Test 5 ----------------------------------------------------------------------------
+    //--- Test Start ----------------------------------------------------------------------------
     test("Segmented Virus with Multiple Nextclade Inputs") {
         tag "fail"
 
@@ -112,13 +112,35 @@ nextflow_pipeline {
         }
     }
 
+    //--- Test Start ----------------------------------------------------------------------------
+    test("Minor Variants with Illumina") {
+        tag "fail"
+
+        when {
+            params {
+                outdir       = "results"
+                input        = "${projectDir}/test_data/illumina_segmented/illumina_segmented.csv"
+                reference    = "${projectDir}/test_data/rvfv.reference.fasta"
+                platform     = "illumina"
+                minor_variants = true
+            }
+        }
+        then {
+            // Status
+            assert workflow.failed
+
+            // Message
+            assert workflow.stdout.any { it.contains("Minor variants analysis with Illumina data is not currently supported.") }
+        }
+    }
+
     /*
     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
                                 Passing Nanopore Tests
     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     */
 
-    //--- Test 6 ----------------------------------------------------------------------------
+    //--- Test Start ----------------------------------------------------------------------------
     test("Nanopore WGS Workflow with SnpEff") {
         tag "success"
         tag "wgs"
@@ -258,7 +280,7 @@ nextflow_pipeline {
         }
     }
 
-    //--- Test 7 ----------------------------------------------------------------------------
+    //--- Test Start ----------------------------------------------------------------------------
     test("Nanopore Amplicon Workflow") {
         tag "success"
         tag "amplicon"
@@ -414,7 +436,7 @@ nextflow_pipeline {
         }
     }
 
-    //--- Test 8 ----------------------------------------------------------------------------
+    //--- Test Start ----------------------------------------------------------------------------
     test("Nanopore WGS Segmented Workflow with SnpEff") {
         tag "success"
         tag "wgs"
@@ -531,7 +553,7 @@ nextflow_pipeline {
     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     */
 
-    //--- Test 9 ----------------------------------------------------------------------------
+    //--- Test Start ----------------------------------------------------------------------------
     test("Illumina WGS Workflow with SnpEff") {
         tag "success"
         tag "wgs"
@@ -654,7 +676,7 @@ nextflow_pipeline {
         }
     }
 
-    //--- Test 10 ----------------------------------------------------------------------------
+    //--- Test Start ----------------------------------------------------------------------------
     test("Illumina Amplicon Workflow with iVar") {
         tag "success"
         tag "amplicon"
@@ -793,7 +815,7 @@ nextflow_pipeline {
         }
     }
 
-    //--- Test 11 ----------------------------------------------------------------------------
+    //--- Test Start ----------------------------------------------------------------------------
     test("Illumina WGS Segmented Workflow") {
         tag "success"
         tag "wgs"
@@ -900,7 +922,7 @@ nextflow_pipeline {
         }
     }
 
-    //--- Test 12 ----------------------------------------------------------------------------
+    //--- Test Start ----------------------------------------------------------------------------
     test("Illumina Fully Filtered Workflow") {
         tag "success"
         tag "wgs"

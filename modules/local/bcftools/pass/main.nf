@@ -13,12 +13,12 @@ process PASS_VCF {
     tuple val(meta), path(full_vcf)
 
     output:
-    tuple val(meta), path("${meta.id}-full.vcf.gz"), emit: vcf
+    tuple val(meta), path("${meta.id}-pass-minor.vcf.gz"), emit: vcf
     path "versions.yml", emit: versions
 
     script:
     """
-    bcftools view --output-type z -f PASS $full_vcf > ${meta.id}-full.vcf.gz
+    bcftools view --output-type z -f PASS $full_vcf > ${meta.id}-pass-minor.vcf.gz
 
     # Versions #
     cat <<-END_VERSIONS > versions.yml

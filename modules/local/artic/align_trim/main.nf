@@ -28,14 +28,28 @@ process ARTIC_ALIGN_TRIM {
         trimArg = ""
     }
     """
-    align_trim \\
-        $trimArg \\
-        --report ${meta.id}.alignreport-${mode}.csv \\
-        --amp-depth-report ${meta.id}.amplicon_depths.tsv \\
-        $args \\
-        $primer_bed \\
-        < $bam \\
-    | samtools sort -T ${meta.id} - -o $outName
+    # Check for mapped reads before running align_trim
+    #  This is to prevent an error with segmented viruses with no data in align_trim
+    mapped_reads=\$(samtools flagstat $bam 2>/dev/null | grep -E "^[0-9]+ \\+ [0-9]+ mapped" | awk '{print \$1}')
+
+    if [ -z "\$mapped_reads" ]; then
+        mapped_reads=0
+    fi
+
+    if [ "\$mapped_reads" -ge 1 ]; then
+        align_trim \\
+            $trimArg \\
+            --report ${meta.id}.alignreport-${mode}.csv \\
+            --amp-depth-report ${meta.id}.amplicon_depths.tsv \\
+            $args \\
+            $primer_bed \\
+            < $bam \\
+        | samtools sort -T ${meta.id} - -o $outName
+    else
+        # Copy input BAM to output with expected name for tracking
+        echo "Warning: Sample ${meta.id} has no mapped reads to reference. Copying input BAM without trimming." >&2
+        cp $bam $outName
+    fi
 
     samtools index $outName
 

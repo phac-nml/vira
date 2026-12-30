@@ -69,7 +69,7 @@ workflow FORMAT_INPUT {
     else {
         // Using the samplesheet, were adding fastq_2 just as a thingy for now
         def processedIDs = [] as Set
-        Channel.fromList(samplesheetToList(params.input, "assets/schema_input.json"))
+        channel.fromList(samplesheetToList(params.input, "assets/schema_input.json"))
             .map { meta, fastq_1, fastq_2 ->
                 // Meta ID assignment
                 if (!meta.id) {

@@ -3,9 +3,16 @@
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [2.1.0] - 2026-11-xx
+## [2.1.0] - 2026-12-xx
 
-Update linking in SARS-CoV-2 pangolin results to the final report as an example of virus specific process work along with adjusting mapping and variant calling parameters based on testing with more viruses. Also some fixes to the final report and a new excess ambiguity flag for Illumina data for when there are by default more than 5 or more mixed sites
+Large changes including:
+
+- Update linking in SARS-CoV-2 pangolin results to the final report as an example of virus specific process work
+- Adjusting mapping and variant calling parameters based on testing with more viruses
+- Final report fixes along with allowing Segmented viruses
+- Excess ambiguity flag for Illumina data
+- Exposing more parameters in modules.config for advanced users to adjust
+- Code cleanup and best practice adjustments
 
 ### `Changed`
 
@@ -22,6 +29,27 @@ Update linking in SARS-CoV-2 pangolin results to the final report as an example 
 - Updates to the final report to fix scrolling [(PR #32)](https://github.com/phac-nml/vira/pull/32)
 - Added in an Illumina QC flag for when there are, by default, 5 or more ambiguous sites in the genome [(PR #32)](https://github.com/phac-nml/vira/pull/32)
 - Changed the final report title to `VIRA-Report.html` to make it more obvious what it is [(PR #32)](https://github.com/phac-nml/vira/pull/32)
+- Segmented viruses now visualized in report [(PR #33)](https://github.com/phac-nml/vira/pull/33)
+- Minor variant steps create the `.tbi` index where needed to no longer need readlink [(PR #34)](https://github.com/phac-nml/vira/pull/34)
+  - New name as `${meta.id}-pass-minor.vcf.gz` as well
+
+### `Bugfixes`
+
+- Fixed ranges for primer checking being off by 1 at the start of the given primer [(PR #34)](https://github.com/phac-nml/vira/pull/34)
+- Align trim exited with an error on segmented viruses that had no reads mapping to the virus but did have reads overall passing the 0 read check [(PR #34)](https://github.com/phac-nml/vira/pull/34)
+  - Fixed by adding in a check for the number of mapped reads at the start which, if that is 0, then the input gets copied and passed forwards to keep workflow running and report on that sample
+- Nanopore `--fastq_pass` runs using metadata with `--metadata` no longer fail with a missing output error when a barcode is not in the metadata or the inputs are `.fastq.gz` files [(PR #34)](https://github.com/phac-nml/vira/pull/34)
+  - `REMAP_SAMPLE_ID` now only looks up the sample name (keeping the barcode name if not found) and the original barcode directory or fastq file is passed forward
+- Rewrote tracking of failing samples to better handle all cases and not rely on the semi-fragile bash script [(PR #34)](https://github.com/phac-nml/vira/pull/34)
+- Fixed bug for the amplicon completeness metrics for segmented viruses where they'd fail as it was only originally setup to read single fasta files
+
+### `Developer Changes`
+
+- Ruff added to pre-commit for more consistent python formatting [(PR #34)](https://github.com/phac-nml/vira/pull/34)
+- Removed pyvcf in exchange for cyvcf2 where pyvcf was being used [(PR #34)](https://github.com/phac-nml/vira/pull/34)
+  - Still a mix of pysam and cyvcf2 in scripts, will evaluate if there needs to be consolidation in the future
+  - `qc.py` data structures also greatly changed with this update no results differences
+- More type and validation checking in custom scripts to hopefully prevent ambiguous or silent errors due to mismatched data or any potential future channel issues [(PR #34)](https://github.com/phac-nml/vira/pull/34)
 
 ## [2.0.0] - 2026-10-07
 

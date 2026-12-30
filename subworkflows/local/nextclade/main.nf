@@ -56,7 +56,7 @@ workflow WF_NEXTCLADE {
     ch_dataset_name = params.nextclade_dataset_name ? params.nextclade_dataset_name : ''
     ch_dataset_tag = params.nextclade_dataset_tag ? params.nextclade_dataset_tag : ''
     if ( params.nextclade_dataset_dir ) {
-        ch_nextclade_dataset = Channel.value(
+        ch_nextclade_dataset = channel.value(
             tuple('', file(params.nextclade_dataset_dir, type: 'dir', checkIfExists: true))
         )
     } else {

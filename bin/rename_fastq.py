@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-'''Rename input fastq file if barcode is found in metadata'''
+"""Output the sample name matching the input barcode in the metadata, or the original ID if not found"""
+
 import argparse
 import csv
 import re
-
-from pathlib import Path
 from typing import Optional
 
-BARCODE_REGEX = re.compile(r'barcode(\d+)')
+BARCODE_REGEX = re.compile(r"barcode(\d+)")
+
 
 def init_parser() -> argparse.ArgumentParser:
     """
@@ -21,27 +21,21 @@ def init_parser() -> argparse.ArgumentParser:
     """
     parser = argparse.ArgumentParser()
     parser.add_argument(
-        '-f',
-        '--fastq',
+        "-m",
+        "--metadata",
         required=True,
         type=str,
-        help='Input fastq file to rename'
+        help='TSV metadata file containing the "barcode" and "sample" columns to be used to rename',
     )
     parser.add_argument(
-        '-m',
-        '--metadata',
+        "-b",
+        "--barcode",
         required=True,
         type=str,
-        help='TSV metadata file containing the "barcode" and "sample" columns to be used to rename'
-    )
-    parser.add_argument(
-        '-b',
-        '--barcode',
-        required=True,
-        type=str,
-        help='Barcode number. Ex. "barcode05"'
+        help='Input sample ID containing the barcode number. Ex. "barcode05"',
     )
     return parser
+
 
 def match_sample_barcode(barcode: str, metadata: str) -> Optional[str]:
     """
@@ -61,32 +55,32 @@ def match_sample_barcode(barcode: str, metadata: str) -> Optional[str]:
         Otherwise None
     """
     with open(metadata) as tsv:
-        tsv_reader = csv.DictReader(tsv, delimiter='\t')
+        tsv_reader = csv.DictReader(tsv, delimiter="\t")
         for row in tsv_reader:
             # If the barcode is only 1 char its between 1-9 so add a 0 infront to match nanopore format
-            if len(row['barcode']) == 1:
-                row['barcode'] = f"0{row['barcode']}"
+            if len(row["barcode"]) == 1:
+                row["barcode"] = f"0{row['barcode']}"
             # Return only exact match (should be 1 or weird input, maybe need a validation)
-            if barcode == row['barcode']:
-                return row['sample']
+            if barcode == row["barcode"]:
+                return row["sample"]
     return None
 
+
 def main() -> None:
-    '''Run the program'''
+    """Run the program"""
     # Init Parser and set arguments
     parser = init_parser()
     args = parser.parse_args()
 
-    # Match barcode input to tsv
+    # Default to the input ID so barcodes missing from the metadata (ex. demux bleed-through)
+    #  still continue through the pipeline under their barcode name
+    sample = args.barcode
     barcode_match = re.search(BARCODE_REGEX, args.barcode)
     if barcode_match:
-        barcode = str(barcode_match.group(1))
-        sample = match_sample_barcode(barcode, args.metadata)
+        sample = match_sample_barcode(barcode_match.group(1), args.metadata) or sample
 
-        if sample:
-            fastq = Path(args.fastq)
-            fastq.rename(f'{sample}.fastq')
-            print(sample)
+    print(sample)
 
-if __name__ == '__main__':
+
+if __name__ == "__main__":
     main()

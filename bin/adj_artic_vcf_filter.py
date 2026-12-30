@@ -5,8 +5,9 @@ This is the artic_vcf_filter script (https://github.com/artic-network/fieldbioin
   af supported variants are discarded instead of being masked if they also have a low quality score
 """
 
-import pysam
 from collections import defaultdict
+
+import pysam
 
 
 def in_frame(v):
@@ -136,7 +137,6 @@ def go(args):
         group_variants[index].append(v)
 
     for v in variants:
-
         # Pre-filter: DP <= 1 means essentially no information — mask the position.
         try:
             if v.info["DP"] <= 1:

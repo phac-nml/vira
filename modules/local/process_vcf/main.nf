@@ -16,39 +16,32 @@ process PROCESS_VCF {
     path reference
 
     output:
-    tuple val(meta), path("${meta.id}.consensus.norm.vcf.gz"), path("${meta.id}.consensus.norm.vcf.gz.tbi"), emit: consensus_vcf
-    tuple val(meta), path("${meta.id}.consensus.tsv"), emit: variants_tsv
+    tuple val(meta), path("${prefix}.consensus.norm.vcf.gz"), path("${prefix}.consensus.norm.vcf.gz.tbi"), emit: consensus_vcf
+    tuple val(meta), path("${prefix}.consensus.tsv"), emit: variants_tsv
     path "versions.yml", emit: versions
 
     script:
-    def frameshiftArg = ''
-    if ( params.no_frameshift ) {
-        frameshiftArg = '--no-frameshifts'
-    }
+    prefix = task.ext.prefix ?: "${meta.id}"
+    def args = task.ext.args ?: ''
     """
     # Process the VCF
     process_vcf.py \\
-        -d ${params.min_depth} \\
-        -l ${params.min_ambiguity_threshold} \\
-        -u ${params.max_ambiguity_threshold} \\
-        -m ${params.min_indel_threshold} \\
-        -q ${params.min_variant_qual_freebayes} \\
-        -c ${meta.id}.consensus.vcf \\
-        -v ${meta.id}.variants.vcf \\
-        -t ${meta.id}.consensus.tsv \\
-        $frameshiftArg \\
+        $args \\
+        -c ${prefix}.consensus.vcf \\
+        -v ${prefix}.variants.vcf \\
+        -t ${prefix}.consensus.tsv \\
         $vcf \\
         $bam
 
     # Normalize variant records into canonical VCF representation
     bcftools norm \\
         -f $reference \\
-        ${meta.id}.consensus.vcf \\
-        > ${meta.id}.consensus.norm.vcf
+        ${prefix}.consensus.vcf \\
+        > ${prefix}.consensus.norm.vcf
 
     # Final combined VCF for reporting
-    bgzip -f ${meta.id}.consensus.norm.vcf
-    tabix -p vcf ${meta.id}.consensus.norm.vcf.gz
+    bgzip -f ${prefix}.consensus.norm.vcf
+    tabix -p vcf ${prefix}.consensus.norm.vcf.gz
 
     # Versions #
     cat <<-END_VERSIONS > versions.yml

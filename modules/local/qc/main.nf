@@ -28,8 +28,10 @@ process MAKE_SAMPLE_QC_CSV {
     def seqArg = primer_bed ? "--seq_bed $primer_bed" : ""
     def pcrArg = pcr_primers ? "--pcr_bed $pcr_primers" : ""
     def minVcfArg = min_vcf ? "--min_vcf $min_vcf" : ""
+
+    // Nextclade columns added separately for when a sample has no data to ensure consistent CSV structure
     def nextcladeColumnsArgs = skip_nextclade ? "" : "--add_nextclade_columns"
-    def nextcladeCsvArg = nextclade_csv ? "--nextclade_csv $nextclade_csv" : ""
+    def nextcladeCsvArg = nextclade_csv && !skip_nextclade ? "--nextclade_csv $nextclade_csv" : ""
     def pangolinArg = pangolin_csv ? "--pangolin_csv $pangolin_csv" : ""
     """
     qc.py \\

@@ -18,20 +18,20 @@ nextflow_workflow {
                 platform                = "nanopore"
                 no_pool_split           = true
                 primer_bed              = "${projectDir}/test_data/primer.bed"
+                max_length              = 0
                 // To keep consistent results from downsampled input
                 min_length              = 600
-                max_length              = 1600
                 min_qual_clair3         = 10
                 min_depth               = 15
                 normalise               = 0
             }
             workflow {
                 """
-                input[0] = Channel.of([ [id: 'sample2'], file("${projectDir}/test_data/nanopore/fastqs/sample2.fastq.gz") ])
-                input[1] = Channel.of([ file("${projectDir}/test_data/MN908947.3.reference.fasta") ])
-                input[2] = Channel.of([ file("${projectDir}/test_data/MN908947.3.reference.fasta.fai") ])
-                input[3] = Channel.of([ file("${projectDir}/test_data/primer.bed") ])
-                input[4] = Channel.of([ file("${projectDir}/test_data/nanopore/amplicon.bed") ])
+                input[0] = channel.of([ [id: 'sample2'], file("${projectDir}/test_data/nanopore/fastqs/sample2.fastq.gz") ])
+                input[1] = channel.of([ file("${projectDir}/test_data/MN908947.3.reference.fasta") ])
+                input[2] = channel.of([ file("${projectDir}/test_data/MN908947.3.reference.fasta.fai") ])
+                input[3] = channel.of([ file("${projectDir}/test_data/primer.bed") ])
+                input[4] = channel.of([ file("${projectDir}/test_data/nanopore/amplicon.bed") ])
                 """
             }
         }
@@ -44,7 +44,7 @@ nextflow_workflow {
             assert path("$launchDir/results/bed/tiling_region.bed").readLines().size() == 1
             assert path("$launchDir/results/bed/tiling_region.bed").text.contains("MN908947.3\t54\t29768")
             //  Consensus Fasta files
-            assert path("$launchDir/results/consensus/sample2.consensus.fasta").md5 == "4acd1629af62dc48fcae8d02ee3792e6"
+            assert path("$launchDir/results/consensus/sample2.consensus.fasta").md5 == "8ed0aa79b77559d8e49d3a819ef3aa64"
         }
     }
 }

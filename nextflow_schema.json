@@ -294,9 +294,9 @@
                 },
                 "max_length": {
                     "type": "integer",
-                    "default": 8000,
-                    "minimum": 50,
-                    "description": "Maximum read length to keep"
+                    "default": 0,
+                    "minimum": 0,
+                    "description": "Maximum read length to keep. Nanopore only, set to 0 to not filter out at a maximum length"
                 },
                 "fastp_adapter": {
                     "type": "string",
@@ -327,6 +327,14 @@
                     "default": 20,
                     "minimum": 0,
                     "description": "Minimum depth to call a position. Positions lower are masked with an N"
+                },
+                "subconsensus_threshold": {
+                    "type": "number",
+                    "description": "Minimum threshold to report subconsensus variation in sample report plot",
+                    "default": 0.15,
+                    "minimum": 0.01,
+                    "maximum": 1,
+                    "fa_icon": "far fa-plus-square"
                 },
                 "ignore_deletion_depth": {
                     "type": "boolean",
